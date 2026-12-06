@@ -11,6 +11,10 @@ pub(crate) use crate::framework::state::*;
 
 pub(crate) struct VmHeap {
     pub(crate) next_object_id: u64,
+    pub(crate) free_object_ids: Vec<u64>,
+    pub(crate) deferred_free_object_ids: Vec<u64>,
+    pub(crate) min_recyclable_object_id: u64,
+    pub(crate) allocations_since_gc: u64,
     pub(crate) instance_fields: InstanceFieldStore,
     pub(crate) reference_fields: ReferenceFieldStore,
     pub(crate) static_fields: StaticFieldStore,
@@ -28,6 +32,10 @@ impl VmHeap {
     pub(in crate::dex_run) fn new() -> Self {
         Self {
             next_object_id: 1,
+            free_object_ids: Vec::new(),
+            deferred_free_object_ids: Vec::new(),
+            min_recyclable_object_id: 0,
+            allocations_since_gc: 0,
             instance_fields: InstanceFieldStore::default(),
             reference_fields: ReferenceFieldStore::default(),
             static_fields: StaticFieldStore::default(),
@@ -39,6 +47,36 @@ impl VmHeap {
             bootstrap_field_owners: HashMap::new(),
             unsafe_field_offsets: HashMap::new(),
             annotation_elements: HashMap::new(),
+        }
+    }
+
+    // cite: art rosalloc.cc#AllocFromRun, FreeInternal
+    pub(in crate::dex_run) fn alloc_object_id(&mut self) -> u64 {
+        self.allocations_since_gc = self.allocations_since_gc.saturating_add(1);
+        while let Some(id) = self.free_object_ids.pop() {
+            if id >= self.min_recyclable_object_id {
+                return id;
+            }
+            self.deferred_free_object_ids.push(id);
+        }
+        let id = self.next_object_id;
+        self.next_object_id += 1;
+        id
+    }
+
+    pub(in crate::dex_run) fn set_min_recyclable_object_id(&mut self, min_id: u64) {
+        let previous = self.min_recyclable_object_id;
+        self.min_recyclable_object_id = min_id;
+        if min_id < previous && !self.deferred_free_object_ids.is_empty() {
+            let mut still_deferred = Vec::new();
+            for id in self.deferred_free_object_ids.drain(..) {
+                if id >= min_id {
+                    self.free_object_ids.push(id);
+                } else {
+                    still_deferred.push(id);
+                }
+            }
+            self.deferred_free_object_ids = still_deferred;
         }
     }
 
@@ -328,6 +366,7 @@ impl DexRuntimeState {
     // cite: frameworks-base SystemClock.java#uptimeMillis
     pub(super) fn finish_driven_frame(&self) {
         self.vm.borrow_mut().finish_driven_frame();
+        self.maybe_collect_garbage();
     }
 
     pub(super) fn has_delayed_handler_posts(&self) -> bool {
@@ -368,8 +407,17 @@ impl DexRuntimeState {
 
     pub(in crate::dex_run) fn current_wall_clock_millis(&self) -> i64 {
         let vm = self.vm.borrow();
-        vm.boot_wall_clock_millis
-            .saturating_add(vm.main_thread_uptime_millis)
+        let virtual_now = vm
+            .boot_wall_clock_millis
+            .saturating_add(vm.main_thread_uptime_millis);
+        #[cfg(not(test))]
+        {
+            virtual_now.max(current_wall_clock_millis())
+        }
+        #[cfg(test)]
+        {
+            virtual_now
+        }
     }
 
     pub(in crate::dex_run) fn current_monotonic_time_nanos(&self) -> i64 {
@@ -378,8 +426,21 @@ impl DexRuntimeState {
         let last_frame_time_nanos = vm
             .next_frame_time_nanos
             .saturating_sub(vm.frame_interval_nanos);
-
-        uptime_nanos.max(last_frame_time_nanos)
+        let virtual_nanos = uptime_nanos.max(last_frame_time_nanos);
+        #[cfg(not(test))]
+        {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            let real_nanos = START
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_nanos()
+                .min(i64::MAX as u128) as i64;
+            virtual_nanos.max(real_nanos)
+        }
+        #[cfg(test)]
+        {
+            virtual_nanos
+        }
     }
 
     pub(super) fn advance_main_thread_uptime_to_frame(&self, frame_time_nanos: i64) {
@@ -811,7 +872,7 @@ impl VmState {
         selected
     }
 
-    fn take_frame_time_nanos(&mut self) -> i64 {
+    pub(super) fn take_frame_time_nanos(&mut self) -> i64 {
         let frame_time_nanos = self.next_frame_time_nanos;
         self.next_frame_time_nanos = self
             .next_frame_time_nanos
@@ -894,7 +955,7 @@ impl VmState {
         }
     }
 
-    fn resume_expired_parked_threads(&mut self) {
+    pub(super) fn resume_expired_parked_threads(&mut self) {
         let expired: Vec<String> = self
             .parked_thread_deadlines
             .iter()

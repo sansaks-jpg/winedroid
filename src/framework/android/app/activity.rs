@@ -125,6 +125,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Landroid/view/Window;",
             handler: get_window,
         },
+        // cite: frameworks-base Activity.java#requestWindowFeature
+        MethodSpec {
+            name: "requestWindowFeature",
+            proto: "(I)Z",
+            handler: request_window_feature,
+        },
+        // cite: frameworks-base Activity.java#onWindowFocusChanged
+        MethodSpec {
+            name: "onWindowFocusChanged",
+            proto: "(Z)V",
+            handler: noop_void,
+        },
         // cite: frameworks-base Activity.java#getWindowManager
         MethodSpec {
             name: "getWindowManager",
@@ -263,6 +275,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(IILandroid/view/KeyEvent;)Z",
             handler: return_zero,
         },
+        // cite: frameworks-base Activity.java#requestPermissions, dispatchKeyEvent
+        MethodSpec {
+            name: "requestPermissions",
+            proto: "([Ljava/lang/String;I)V",
+            handler: noop_void,
+        },
+        MethodSpec {
+            name: "dispatchKeyEvent",
+            proto: "(Landroid/view/KeyEvent;)Z",
+            handler: return_zero,
+        },
     ],
 }];
 
@@ -398,6 +421,38 @@ fn get_window(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         .vm()
         .activity_window(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Activity.java#requestWindowFeature
+// cite: frameworks-base Window.java#FEATURE_NO_TITLE
+fn request_window_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let Some(DexValue::Int(feature_id)) = call.arg(1) else {
+        return Ok(None);
+    };
+    let feature_id = *feature_id;
+    if feature_id == 1 {
+        let mut app = call.app_mut();
+        app.window_no_title = true;
+        app.decor_action_bar = Some(false);
+    }
+    let Some(window) = call.vm().activity_window(invocation) else {
+        return Ok(Some(DexExecutionResult::Int(1)));
+    };
+    let field = crate::dex::DexFieldId {
+        class_descriptor: "Landroid/view/WindowManager$LayoutParams;".to_owned(),
+        name: "features".to_owned(),
+        type_descriptor: "I".to_owned(),
+    };
+    let existing = match call.read_field(&window, &field) {
+        Some(DexValue::Int(bits)) => bits,
+        _ => (1 << 0) | (1 << 6),
+    };
+    let flag = 1i32.checked_shl(feature_id as u32).unwrap_or(0);
+    call.write_field(&window, &field, DexValue::Int(existing | flag));
+    Ok(Some(DexExecutionResult::Int(1)))
 }
 
 // cite: frameworks-base Activity.java#getWindowManager

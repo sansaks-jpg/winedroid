@@ -2147,6 +2147,10 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_save(&invocation.arguments[0]);
+        }
+
         self.canvas_push_save(&invocation.arguments[0])
     }
 
@@ -2159,11 +2163,20 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
-        for argument in &invocation.arguments[1..5] {
-            canvas_float_argument(argument)?;
-        }
+        let left = canvas_float_argument(&invocation.arguments[1])?;
+        let top = canvas_float_argument(&invocation.arguments[2])?;
+        let right = canvas_float_argument(&invocation.arguments[3])?;
+        let bottom = canvas_float_argument(&invocation.arguments[4])?;
         if !dex_value_is_nullable_object_like(&invocation.arguments[5]) {
             return None;
+        }
+
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_save_layer(
+                &invocation.arguments[0],
+                skia_safe::Rect::new(left, top, right, bottom),
+                &invocation.arguments[5],
+            );
         }
 
         self.canvas_push_save(&invocation.arguments[0])
@@ -2196,6 +2209,10 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_restore(&invocation.arguments[0]);
+        }
+
         let count = self
             .read_stored_instance_field(&invocation.arguments[0], &canvas_save_count_field())
             .and_then(|field_value| match field_value {
@@ -2218,6 +2235,9 @@ impl dyn FrameworkVm + '_ {
         if invocation.arguments.len() != 1 || !dex_value_is_object_like(&invocation.arguments[0]) {
             return None;
         }
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_get_save_count(&invocation.arguments[0]);
+        }
         let count = self
             .read_stored_instance_field(&invocation.arguments[0], &canvas_save_count_field())
             .and_then(|field_value| match field_value {
@@ -2236,6 +2256,9 @@ impl dyn FrameworkVm + '_ {
         let DexValue::Int(target) = invocation.arguments[1] else {
             return None;
         };
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_restore_to_count(&invocation.arguments[0], target);
+        }
         let target = target.max(1);
         let mut count = self
             .read_stored_instance_field(&invocation.arguments[0], &canvas_save_count_field())
@@ -2300,6 +2323,32 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: frameworks-base Canvas.java#setBitmap
+    pub(crate) fn canvas_set_bitmap(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+
+        let bitmap = nullable_object_argument(&invocation.arguments[1])?;
+        if !self.write_stored_instance_field(
+            &invocation.arguments[0],
+            &canvas_bitmap_field(),
+            bitmap.clone(),
+        ) {
+            return None;
+        }
+        if dex_value_is_object_like(&bitmap) {
+            let bitmap_key = map_identity_key(&bitmap);
+            let owner_key = map_identity_key(&invocation.arguments[0]);
+            self.framework()
+                .graphics
+                .borrow_mut()
+                .bitmap_canvas_owners
+                .insert(bitmap_key, owner_key);
+        }
+        Some(())
+    }
+
     pub(crate) fn canvas_scale(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
@@ -2311,6 +2360,9 @@ impl dyn FrameworkVm + '_ {
 
         let scale_x = canvas_float_argument(&invocation.arguments[1])?;
         let scale_y = canvas_float_argument(&invocation.arguments[2])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_scale(&invocation.arguments[0], scale_x, scale_y);
+        }
         let current_scale_x =
             self.canvas_float_field_value(&invocation.arguments[0], "scaleX", 1.0);
         let current_scale_y =
@@ -2340,6 +2392,26 @@ impl dyn FrameworkVm + '_ {
         Some(())
     }
 
+    // cite: frameworks-base Canvas.java#scale
+    pub(crate) fn canvas_scale_pivot(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 5 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let sx = canvas_float_argument(&invocation.arguments[1])?;
+        let sy = canvas_float_argument(&invocation.arguments[2])?;
+        let px = canvas_float_argument(&invocation.arguments[3])?;
+        let py = canvas_float_argument(&invocation.arguments[4])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            self.raster_canvas_translate(&invocation.arguments[0], px, py)?;
+            self.raster_canvas_scale(&invocation.arguments[0], sx, sy)?;
+            return self.raster_canvas_translate(&invocation.arguments[0], -px, -py);
+        }
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Translate { dx: px, dy: py });
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Scale { sx, sy });
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Translate { dx: -px, dy: -py });
+        Some(())
+    }
+
     pub(crate) fn canvas_translate(&self, invocation: &DexInvocation) -> Option<()> {
         if invocation.arguments.len() != 3 {
             return None;
@@ -2351,6 +2423,9 @@ impl dyn FrameworkVm + '_ {
 
         let dx = canvas_float_argument(&invocation.arguments[1])?;
         let dy = canvas_float_argument(&invocation.arguments[2])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_translate(&invocation.arguments[0], dx, dy);
+        }
         self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Translate { dx, dy });
 
         Some(())
@@ -2366,8 +2441,28 @@ impl dyn FrameworkVm + '_ {
         }
 
         let degrees = canvas_float_argument(&invocation.arguments[1])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_rotate(&invocation.arguments[0], degrees);
+        }
         self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Rotate { degrees });
 
+        Some(())
+    }
+
+    // cite: frameworks-base Canvas.java#rotate
+    pub(crate) fn canvas_rotate_pivot(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 4 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let degrees = canvas_float_argument(&invocation.arguments[1])?;
+        let px = canvas_float_argument(&invocation.arguments[2])?;
+        let py = canvas_float_argument(&invocation.arguments[3])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_rotate_pivot(&invocation.arguments[0], degrees, px, py);
+        }
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Translate { dx: px, dy: py });
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Rotate { degrees });
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Translate { dx: -px, dy: -py });
         Some(())
     }
 
@@ -2454,6 +2549,13 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_concat_matrix(
+                &invocation.arguments[0],
+                &invocation.arguments[1],
+            );
+        }
+
         self.record_canvas_draw_op(
             &invocation.arguments[0],
             CanvasDrawOp::ConcatMatrix {
@@ -2461,6 +2563,52 @@ impl dyn FrameworkVm + '_ {
             },
         );
 
+        Some(())
+    }
+
+    // cite: frameworks-base Canvas.java#setMatrix
+    pub(crate) fn canvas_set_matrix(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_set_matrix(
+                &invocation.arguments[0],
+                &invocation.arguments[1],
+            );
+        }
+        if matches!(invocation.arguments[1], DexValue::Null | DexValue::Int(0)) {
+            return Some(());
+        }
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::ConcatMatrix {
+                matrix: invocation.arguments[1].clone(),
+            },
+        );
+        Some(())
+    }
+
+    // cite: frameworks-base Canvas.java#getMatrix
+    pub(crate) fn canvas_get_matrix(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 2
+            || !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+        {
+            return None;
+        }
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_get_matrix(
+                &invocation.arguments[0],
+                &invocation.arguments[1],
+            );
+        }
+        let key = map_identity_key(&invocation.arguments[1]);
+        self.framework()
+            .graphics
+            .borrow_mut()
+            .matrix_values
+            .insert(key, AndroidMatrixState::identity());
         Some(())
     }
 
@@ -2481,6 +2629,17 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_clip_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                &invocation.arguments[5],
+            );
+        }
+
         self.record_canvas_draw_op(
             &invocation.arguments[0],
             CanvasDrawOp::ClipRect {
@@ -2495,6 +2654,163 @@ impl dyn FrameworkVm + '_ {
         Some(i32::from(right > left && bottom > top))
     }
 
+    // cite: frameworks-base Canvas.java#clipRect
+    pub(crate) fn canvas_clip_rect_float(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 5 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let left = canvas_float_argument(&invocation.arguments[1])?;
+        let top = canvas_float_argument(&invocation.arguments[2])?;
+        let right = canvas_float_argument(&invocation.arguments[3])?;
+        let bottom = canvas_float_argument(&invocation.arguments[4])?;
+        let op = DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Region$Op;.INTERSECT"));
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_clip_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                &op,
+            );
+        }
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::ClipRect {
+                left,
+                top,
+                right,
+                bottom,
+                op,
+            },
+        );
+        Some(i32::from(right > left && bottom > top))
+    }
+
+    // cite: frameworks-base Canvas.java#clipRect
+    pub(crate) fn canvas_clip_rect_int(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 5 || !dex_value_is_object_like(&invocation.arguments[0]) {
+            return None;
+        }
+        let (DexValue::Int(l), DexValue::Int(t), DexValue::Int(r), DexValue::Int(b)) = (
+            &invocation.arguments[1],
+            &invocation.arguments[2],
+            &invocation.arguments[3],
+            &invocation.arguments[4],
+        ) else {
+            return None;
+        };
+        let (left, top, right, bottom) = (*l as f32, *t as f32, *r as f32, *b as f32);
+        let op = DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Region$Op;.INTERSECT"));
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_clip_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                &op,
+            );
+        }
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::ClipRect {
+                left,
+                top,
+                right,
+                bottom,
+                op,
+            },
+        );
+        Some(i32::from(right > left && bottom > top))
+    }
+
+    // cite: frameworks-base Canvas.java#clipRect
+    pub(crate) fn canvas_clip_rect_obj(&self, invocation: &DexInvocation) -> Option<i32> {
+        if invocation.arguments.len() != 2
+            || !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+        {
+            return None;
+        }
+        let read_edge = |name: &str| -> Option<f32> {
+            if let Some(DexValue::Int(v)) =
+                self.read_stored_instance_field(&invocation.arguments[1], &rect_int_field(name))
+            {
+                return Some(v as f32);
+            }
+            if let Some(DexValue::Float(v)) =
+                self.read_stored_instance_field(&invocation.arguments[1], &rectf_float_field(name))
+            {
+                return Some(v);
+            }
+            None
+        };
+        let (left, top, right, bottom) = (
+            read_edge("left")?,
+            read_edge("top")?,
+            read_edge("right")?,
+            read_edge("bottom")?,
+        );
+        let op = DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Region$Op;.INTERSECT"));
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_clip_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                &op,
+            );
+        }
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::ClipRect {
+                left,
+                top,
+                right,
+                bottom,
+                op,
+            },
+        );
+        Some(i32::from(right > left && bottom > top))
+    }
+
+    // cite: frameworks-base Canvas.java#drawColor
+    pub(crate) fn canvas_draw_color(&self, canvas: &DexValue, argb: u32) -> Option<()> {
+        if !dex_value_is_object_like(canvas) {
+            return None;
+        }
+        if self.canvas_is_raster_backed(canvas) {
+            return self.raster_canvas_draw_color(canvas, argb);
+        }
+        let (w, h) = self.canvas_clip_size(canvas);
+        if w > 0 && h > 0 {
+            let paint = self.allocate_object("Landroid/graphics/Paint;".to_owned());
+            let _ = self.write_stored_instance_field(
+                &paint,
+                &paint_color_field(),
+                DexValue::Int(argb as i32),
+            );
+            let _ = self.write_stored_instance_field(
+                &paint,
+                &paint_alpha_field(),
+                DexValue::Int(((argb >> 24) & 0xff) as i32),
+            );
+            self.record_canvas_draw_op(
+                canvas,
+                CanvasDrawOp::Rect {
+                    left: 0.0,
+                    top: 0.0,
+                    right: w as f32,
+                    bottom: h as f32,
+                    paint,
+                },
+            );
+        }
+        Some(())
+    }
+
     pub(crate) fn canvas_clip_path(&self, invocation: &DexInvocation) -> Option<i32> {
         if invocation.arguments.len() != 2 {
             return None;
@@ -2506,15 +2822,11 @@ impl dyn FrameworkVm + '_ {
         }
         // cite: frameworks-base Canvas.java#clipPath
         let ops = self.current_path_ops(&invocation.arguments[1]);
-        self.record_canvas_draw_op(
-            &invocation.arguments[0],
-            CanvasDrawOp::ClipPath {
-                ops,
-                op: DexValue::Reference(std::rc::Rc::from(
-                    "Landroid/graphics/Region$Op;.INTERSECT",
-                )),
-            },
-        );
+        let op = DexValue::Reference(std::rc::Rc::from("Landroid/graphics/Region$Op;.INTERSECT"));
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_clip_path(&invocation.arguments[0], &ops, &op);
+        }
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::ClipPath { ops, op });
         Some(1)
     }
 
@@ -2532,6 +2844,13 @@ impl dyn FrameworkVm + '_ {
 
         // cite: frameworks-base Canvas.java#clipPath
         let ops = self.current_path_ops(&invocation.arguments[1]);
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_clip_path(
+                &invocation.arguments[0],
+                &ops,
+                &invocation.arguments[2],
+            );
+        }
         self.record_canvas_draw_op(
             &invocation.arguments[0],
             CanvasDrawOp::ClipPath {
@@ -2570,6 +2889,17 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                &invocation.arguments[5],
+            );
+        }
+
         let paint = invocation.arguments[5].clone();
         self.record_canvas_draw_op(
             &invocation.arguments[0],
@@ -2602,6 +2932,17 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_line(
+                &invocation.arguments[0],
+                x1,
+                y1,
+                x2,
+                y2,
+                &invocation.arguments[5],
+            );
+        }
+
         let paint = invocation.arguments[5].clone();
         self.record_canvas_draw_op(
             &invocation.arguments[0],
@@ -2631,6 +2972,16 @@ impl dyn FrameworkVm + '_ {
         let radius = canvas_float_argument(&invocation.arguments[3])?;
         if !dex_value_is_object_like(&invocation.arguments[4]) {
             return None;
+        }
+
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_circle(
+                &invocation.arguments[0],
+                cx,
+                cy,
+                radius,
+                &invocation.arguments[4],
+            );
         }
 
         let paint = invocation.arguments[4].clone();
@@ -2666,6 +3017,19 @@ impl dyn FrameworkVm + '_ {
             return None;
         }
 
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_round_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                rx,
+                ry,
+                &invocation.arguments[7],
+            );
+        }
+
         let paint = invocation.arguments[7].clone();
         self.record_canvas_draw_op(
             &invocation.arguments[0],
@@ -2696,6 +3060,18 @@ impl dyn FrameworkVm + '_ {
         let [left, top, right, bottom] = self.rectf_components(&invocation.arguments[1])?;
         let rx = canvas_float_argument(&invocation.arguments[2])?;
         let ry = canvas_float_argument(&invocation.arguments[3])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_round_rect(
+                &invocation.arguments[0],
+                left,
+                top,
+                right,
+                bottom,
+                rx,
+                ry,
+                &invocation.arguments[4],
+            );
+        }
         let paint = invocation.arguments[4].clone();
         self.record_canvas_draw_op(
             &invocation.arguments[0],
@@ -2726,6 +3102,15 @@ impl dyn FrameworkVm + '_ {
         };
         let x = canvas_float_argument(&invocation.arguments[2])?;
         let y = canvas_float_argument(&invocation.arguments[3])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_text(
+                &invocation.arguments[0],
+                text,
+                x,
+                y,
+                &invocation.arguments[4],
+            );
+        }
         let paint = invocation.arguments[4].clone();
         self.record_canvas_draw_op(
             &invocation.arguments[0],
@@ -2753,6 +3138,13 @@ impl dyn FrameworkVm + '_ {
 
         // cite: frameworks-base Canvas.java#drawPath
         let ops = self.current_path_ops(&invocation.arguments[1]);
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_path(
+                &invocation.arguments[0],
+                &ops,
+                &invocation.arguments[2],
+            );
+        }
         self.record_canvas_draw_op(
             &invocation.arguments[0],
             CanvasDrawOp::Path {
@@ -2778,6 +3170,15 @@ impl dyn FrameworkVm + '_ {
 
         let source = nullable_object_argument(&invocation.arguments[2])?;
         let paint = nullable_object_argument(&invocation.arguments[4])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_bitmap_rect(
+                &invocation.arguments[0],
+                &invocation.arguments[1],
+                &source,
+                &invocation.arguments[3],
+                &paint,
+            );
+        }
         self.record_canvas_draw_op(
             &invocation.arguments[0],
             CanvasDrawOp::Bitmap {
@@ -2805,6 +3206,15 @@ impl dyn FrameworkVm + '_ {
         let left = canvas_float_argument(&invocation.arguments[2])?;
         let top = canvas_float_argument(&invocation.arguments[3])?;
         let paint = nullable_object_argument(&invocation.arguments[4])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_bitmap_at(
+                &invocation.arguments[0],
+                &invocation.arguments[1],
+                left,
+                top,
+                &paint,
+            );
+        }
         let width = self.bitmap_int_value(&invocation.arguments[1], "width") as f32;
         let height = self.bitmap_int_value(&invocation.arguments[1], "height") as f32;
         let destination = self.allocate_object("Landroid/graphics/RectF;".to_owned());
@@ -2833,6 +3243,62 @@ impl dyn FrameworkVm + '_ {
             },
         );
 
+        Some(())
+    }
+
+    pub(crate) fn canvas_draw_bitmap_matrix(&self, invocation: &DexInvocation) -> Option<()> {
+        if invocation.arguments.len() != 4 {
+            return None;
+        }
+        if !dex_value_is_object_like(&invocation.arguments[0])
+            || !dex_value_is_object_like(&invocation.arguments[1])
+        {
+            return None;
+        }
+        let matrix = nullable_object_argument(&invocation.arguments[2])?;
+        let paint = nullable_object_argument(&invocation.arguments[3])?;
+        if self.canvas_is_raster_backed(&invocation.arguments[0]) {
+            return self.raster_canvas_draw_bitmap_matrix(
+                &invocation.arguments[0],
+                &invocation.arguments[1],
+                &matrix,
+                &paint,
+            );
+        }
+        let width = self.bitmap_int_value(&invocation.arguments[1], "width") as f32;
+        let height = self.bitmap_int_value(&invocation.arguments[1], "height") as f32;
+        let destination = self.allocate_object("Landroid/graphics/RectF;".to_owned());
+        for (name, value) in [
+            ("left", 0.0),
+            ("top", 0.0),
+            ("right", width),
+            ("bottom", height),
+        ] {
+            if !self.write_stored_instance_field(
+                &destination,
+                &rectf_float_field(name),
+                DexValue::Float(value),
+            ) {
+                return None;
+            }
+        }
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Save);
+        if !matches!(matrix, DexValue::Null) {
+            self.record_canvas_draw_op(
+                &invocation.arguments[0],
+                CanvasDrawOp::ConcatMatrix { matrix },
+            );
+        }
+        self.record_canvas_draw_op(
+            &invocation.arguments[0],
+            CanvasDrawOp::Bitmap {
+                bitmap: invocation.arguments[1].clone(),
+                source: DexValue::Null,
+                destination,
+                paint,
+            },
+        );
+        self.record_canvas_draw_op(&invocation.arguments[0], CanvasDrawOp::Restore);
         Some(())
     }
 
@@ -2985,6 +3451,7 @@ impl dyn FrameworkVm + '_ {
             paint_blend_mode_field(),
             paint_color_filter_field(),
             paint_typeface_field(),
+            paint_text_align_field(),
         ];
         let values = fields
             .into_iter()
@@ -3029,6 +3496,27 @@ impl dyn FrameworkVm + '_ {
         let Some(render_node) =
             self.read_stored_instance_field(canvas, &recording_canvas_render_node_field())
         else {
+            let m_width = self.read_stored_instance_field(
+                canvas,
+                &DexFieldId {
+                    class_descriptor: "Landroid/graphics/Canvas;".to_owned(),
+                    name: "mWidth".to_owned(),
+                    type_descriptor: "I".to_owned(),
+                },
+            );
+            let m_height = self.read_stored_instance_field(
+                canvas,
+                &DexFieldId {
+                    class_descriptor: "Landroid/graphics/Canvas;".to_owned(),
+                    name: "mHeight".to_owned(),
+                    type_descriptor: "I".to_owned(),
+                },
+            );
+            if let (Some(DexValue::Int(w)), Some(DexValue::Int(h))) = (m_width, m_height) {
+                if w > 0 && h > 0 {
+                    return (w, h);
+                }
+            }
             // cite: frameworks-base Canvas.java#Canvas, getWidth, getHeight, getClipBounds
             return (0, 0);
         };
@@ -4231,7 +4719,7 @@ impl dyn FrameworkVm + '_ {
     }
 }
 
-fn paint_text_align_field() -> DexFieldId {
+pub(crate) fn paint_text_align_field() -> DexFieldId {
     DexFieldId {
         class_descriptor: "Landroid/graphics/Paint;".to_owned(),
         type_descriptor: "Landroid/graphics/Paint$Align;".to_owned(),

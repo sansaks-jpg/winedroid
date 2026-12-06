@@ -1814,7 +1814,7 @@ fn view_snapshot_bitmap_op_carries_bitmapfactory_decoded_resource_bytes() {
         let mut runtime = program.runtime.framework.graphics.borrow_mut();
         runtime
             .bitmap_encoded_images
-            .insert(map_identity_key(&bitmap), encoded.clone());
+            .insert(map_identity_key(&bitmap), std::sync::Arc::new(encoded.clone()));
         runtime.canvas_draw_ops.insert(
             map_identity_key(&root_canvas),
             vec![CanvasDrawOp::Bitmap {
@@ -1854,7 +1854,7 @@ fn view_snapshot_bitmap_op_carries_bitmapfactory_decoded_resource_bytes() {
             blend_mode: DexRuntimeCanvasBlendMode::SrcOver,
             color_filter: None,
             alpha_mask: false,
-            encoded_image: Some(encoded),
+            encoded_image: Some(std::sync::Arc::new(encoded)),
             ops: Vec::new(),
         }]
     );

@@ -126,11 +126,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/io/File;",
                 handler: get_cache_dir,
             },
-            // cite: frameworks-base Context.java#getFilesDir
+            // cite: frameworks-base Context.java#getFilesDir, openFileInput, openFileOutput
             MethodSpec {
                 name: "getFilesDir",
                 proto: "()Ljava/io/File;",
                 handler: get_files_dir,
+            },
+            MethodSpec {
+                name: "openFileInput",
+                proto: "(Ljava/lang/String;)Ljava/io/FileInputStream;",
+                handler: open_file_input,
+            },
+            MethodSpec {
+                name: "openFileOutput",
+                proto: "(Ljava/lang/String;I)Ljava/io/FileOutputStream;",
+                handler: open_file_output,
             },
             // cite: frameworks-base Context.java#getExternalFilesDirs
             MethodSpec {
@@ -214,6 +224,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "registerReceiver",
                 proto: "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;",
+                handler: return_null,
+            },
+            MethodSpec {
+                name: "registerReceiver",
+                proto: "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;Ljava/lang/String;Landroid/os/Handler;)Landroid/content/Intent;",
                 handler: return_null,
             },
             // cite: frameworks-base Context.java#getSharedPreferences
@@ -348,6 +363,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getMainLooper",
                 proto: "()Landroid/os/Looper;",
                 handler: get_main_looper,
+            },
+            // cite: frameworks-base Context.java#bindService, unbindService
+            MethodSpec {
+                name: "bindService",
+                proto: "(Landroid/content/Intent;Landroid/content/ServiceConnection;I)Z",
+                handler: bind_service,
+            },
+            MethodSpec {
+                name: "unbindService",
+                proto: "(Landroid/content/ServiceConnection;)V",
+                handler: unbind_service,
             },
         ],
     },
@@ -553,6 +579,128 @@ fn get_database_path(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         return Ok(None);
     };
     Ok(call.vm().context_database_path_file(invocation))
+}
+
+// cite: frameworks-base ContextImpl.java#openFileInput
+fn open_file_input(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(ctx) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let Some(name_arg) = call.arg(1).cloned() else {
+        return Ok(None);
+    };
+    let Some(name) = call.vm().string_text(&name_arg) else {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let dir_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![ctx],
+    };
+    let Some(files_dir) = call.vm().context_private_directory_file(&dir_inv, "files") else {
+        let ex = call.alloc_object("Ljava/io/FileNotFoundException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let dir_path = match call.read_field(
+        &files_dir,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Ljava/io/File;".to_owned(),
+            name: "path".to_owned(),
+            type_descriptor: "Ljava/lang/String;".to_owned(),
+        },
+    ) {
+        Some(DexValue::String(s)) => s.to_string(),
+        _ => {
+            let ex = call.alloc_object("Ljava/io/FileNotFoundException;");
+            return Ok(Some(DexExecutionResult::Throw(ex)));
+        }
+    };
+    let full_path = format!("{dir_path}/{name}");
+    let fis = call.alloc_object("Ljava/io/FileInputStream;");
+    let init_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Direct,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![fis.clone(), DexValue::String(Rc::from(full_path))],
+    };
+    match call.vm().initialize_file_input_stream_from_file(&init_inv) {
+        Some(DexExecutionResult::Void) => Ok(Some(DexExecutionResult::Value(fis))),
+        Some(DexExecutionResult::Throw(ex)) => Ok(Some(DexExecutionResult::Throw(ex))),
+        _ => {
+            let ex = call.alloc_object("Ljava/io/FileNotFoundException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
+}
+
+// cite: frameworks-base ContextImpl.java#openFileOutput
+fn open_file_output(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(ctx) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let Some(name_arg) = call.arg(1).cloned() else {
+        return Ok(None);
+    };
+    let Some(name) = call.vm().string_text(&name_arg) else {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let dir_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![ctx],
+    };
+    let Some(files_dir) = call.vm().context_private_directory_file(&dir_inv, "files") else {
+        let ex = call.alloc_object("Ljava/io/FileNotFoundException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let dir_path = match call.read_field(
+        &files_dir,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Ljava/io/File;".to_owned(),
+            name: "path".to_owned(),
+            type_descriptor: "Ljava/lang/String;".to_owned(),
+        },
+    ) {
+        Some(DexValue::String(s)) => s.to_string(),
+        _ => {
+            let ex = call.alloc_object("Ljava/io/FileNotFoundException;");
+            return Ok(Some(DexExecutionResult::Throw(ex)));
+        }
+    };
+    let full_path = format!("{dir_path}/{name}");
+    let file_obj = call.alloc_object("Ljava/io/File;");
+    call.write_field(
+        &file_obj,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Ljava/io/File;".to_owned(),
+            name: "path".to_owned(),
+            type_descriptor: "Ljava/lang/String;".to_owned(),
+        },
+        DexValue::String(Rc::from(full_path)),
+    );
+    let fos = call.alloc_object("Ljava/io/FileOutputStream;");
+    let init_inv = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Direct,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![fos.clone(), file_obj],
+    };
+    match call.vm().initialize_file_output_stream_from_file(&init_inv) {
+        Some(DexExecutionResult::Void) => Ok(Some(DexExecutionResult::Value(fos))),
+        Some(DexExecutionResult::Throw(ex)) => Ok(Some(DexExecutionResult::Throw(ex))),
+        _ => {
+            let ex = call.alloc_object("Ljava/io/FileNotFoundException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
 }
 
 fn register_component_callbacks(
@@ -879,6 +1027,16 @@ fn get_main_looper(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Landroid/os/Looper;:main"),
     ))))
+}
+
+// cite: frameworks-base ContextImpl.java#bindService
+fn bind_service(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base ContextImpl.java#unbindService
+fn unbind_service(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }
 
 fn get_base_context(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

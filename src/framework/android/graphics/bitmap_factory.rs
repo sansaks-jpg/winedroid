@@ -4,9 +4,8 @@ use crate::dex::DexFieldId;
 use crate::dex_interpreter::{DexExecutionResult, DexValue};
 use crate::error::Result;
 use crate::framework::android::graphics::bitmap::{
-    bitmap_bool_field, bitmap_int_field, bitmap_object_field, decode_encoded_bitmap_argb,
+    bitmap_bool_field, bitmap_int_field, bitmap_object_field,
 };
-use crate::framework::state::DecodedBitmapPixels;
 use crate::framework::{
     FrameworkCall, FrameworkClassSpec, FrameworkFieldContext, InstanceFieldSpec, MethodSpec,
     ACC_PUBLIC, ACC_STATIC,
@@ -227,7 +226,12 @@ fn decode_bytes_into_bitmap(
     bytes: Vec<u8>,
     options: Option<&DexValue>,
 ) -> DexValue {
-    let Some((width, height, argb)) = decode_encoded_bitmap_argb(&bytes) else {
+    let decoded_image = skia_safe::Image::from_encoded(skia_safe::Data::new_copy(&bytes));
+    let Some((image, width, height)) = decoded_image.and_then(|img| {
+        let w = u32::try_from(img.width()).ok()?;
+        let h = u32::try_from(img.height()).ok()?;
+        (w > 0 && h > 0).then_some((img, w, h))
+    }) else {
         if let Some(opts) = options.filter(|o| call.value_is_object_like(o)) {
             call.write_field(opts, &options_field("outWidth", "I"), DexValue::Int(-1));
             call.write_field(opts, &options_field("outHeight", "I"), DexValue::Int(-1));
@@ -299,15 +303,10 @@ fn decode_bytes_into_bitmap(
     let key = call.value_identity_key(&bitmap);
     {
         let mut graphics = call.graphics_mut();
-        graphics.bitmap_encoded_images.insert(key.clone(), bytes);
-        graphics.bitmap_pixels.insert(
-            key,
-            DecodedBitmapPixels {
-                width,
-                height,
-                argb,
-            },
-        );
+        graphics
+            .bitmap_encoded_images
+            .insert(key.clone(), std::sync::Arc::new(bytes));
+        graphics.bitmap_raster_images.insert(key, image);
     }
 
     bitmap

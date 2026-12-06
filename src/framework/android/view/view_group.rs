@@ -132,6 +132,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/view/ViewGroup$LayoutParams;)Z",
                 handler: check_layout_params,
             },
+            // cite: frameworks-base ViewGroup.java#detachViewFromParent, getFocusedChild
+            MethodSpec {
+                name: "detachViewFromParent",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getFocusedChild",
+                proto: "()Landroid/view/View;",
+                handler: return_null,
+            },
             // cite: frameworks-base ViewGroup.java#requestFocus, clearFocus, focusableViewAvailable, shouldDelayChildPressedState
             MethodSpec {
                 name: "requestFocus",
@@ -156,6 +167,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             MethodSpec {
                 name: "focusableViewAvailable",
                 proto: "(Landroid/view/View;)V",
+                handler: noop_void,
+            },
+            // cite: frameworks-base ViewGroup.java#setMotionEventSplittingEnabled, setChildrenDrawingOrderEnabled, setChildrenDrawnWithCacheEnabled, setAlwaysDrawnWithCacheEnabled
+            MethodSpec {
+                name: "setMotionEventSplittingEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setChildrenDrawingOrderEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setChildrenDrawnWithCacheEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setAlwaysDrawnWithCacheEnabled",
+                proto: "(Z)V",
                 handler: noop_void,
             },
             MethodSpec {
@@ -285,6 +317,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             // cite: frameworks-base ViewGroup.java#LayoutParams
             MethodSpec {
                 name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: layout_params_init_attrs,
+            },
+            MethodSpec {
+                name: "<init>",
                 proto: "(II)V",
                 handler: layout_params_init_size,
             },
@@ -301,6 +338,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         instance_fields: &[],
         methods: &[
             // cite: frameworks-base ViewGroup.java#MarginLayoutParams
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: layout_params_init_attrs,
+            },
             MethodSpec {
                 name: "<init>",
                 proto: "(II)V",
@@ -759,4 +801,38 @@ fn set_margins(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         .vm()
         .write_view_group_margin_layout_params_margins(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewGroup.java#MarginLayoutParams
+fn layout_params_init_attrs(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let receiver = receiver.clone();
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "width".to_owned(),
+        },
+        DexValue::Int(-1),
+    );
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "height".to_owned(),
+        },
+        DexValue::Int(-1),
+    );
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn return_null(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Null)))
 }

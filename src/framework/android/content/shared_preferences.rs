@@ -41,6 +41,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/String;J)J",
                 handler: prefs_get_long,
             },
+            // cite: frameworks-base SharedPreferences.java#getFloat
+            MethodSpec {
+                name: "getFloat",
+                proto: "(Ljava/lang/String;F)F",
+                handler: prefs_get_float,
+            },
+            // cite: frameworks-base SharedPreferences.java#getStringSet
+            MethodSpec {
+                name: "getStringSet",
+                proto: "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;",
+                handler: prefs_get_string_set,
+            },
             MethodSpec {
                 name: "edit",
                 proto: "()Landroid/content/SharedPreferences$Editor;",
@@ -106,6 +118,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/String;J)Landroid/content/SharedPreferences$Editor;",
                 handler: editor_put_long,
             },
+            // cite: frameworks-base SharedPreferences.java#putFloat
+            MethodSpec {
+                name: "putFloat",
+                proto: "(Ljava/lang/String;F)Landroid/content/SharedPreferences$Editor;",
+                handler: editor_put_float,
+            },
             MethodSpec {
                 name: "remove",
                 proto: "(Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
@@ -148,7 +166,7 @@ fn prefs_get_all(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         .collect();
     let map = call.alloc_object("Ljava/util/HashMap;");
     let map_key = call.value_identity_key(&map);
-    let mut entries = crate::fxhash::FxHashMap::default();
+    let mut entries = crate::framework::state::OrderedMap::default();
     for (k, v) in pairs {
         let key_val = DexValue::String(std::rc::Rc::from(k.as_str()));
         let entry_key = call.value_identity_key(&key_val);
@@ -206,6 +224,26 @@ fn prefs_get_long(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .vm()
         .shared_preferences_get_long(invocation)
         .map(|value| DexExecutionResult::Value(DexValue::Long(value))))
+}
+
+fn prefs_get_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .shared_preferences_get_float(invocation)
+        .map(|value| DexExecutionResult::Value(DexValue::Float(value))))
+}
+
+fn editor_put_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .shared_preferences_editor_put_float(invocation)
+        .map(DexExecutionResult::Value))
 }
 
 fn prefs_edit(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -296,4 +334,12 @@ fn editor_commit(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
         .vm()
         .shared_preferences_editor_commit(invocation)
         .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base SharedPreferences.java#getStringSet
+fn prefs_get_string_set(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([_prefs, _key, def_values]) = call.args() else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(def_values.clone())))
 }

@@ -27,6 +27,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/util/DisplayMetrics;IILandroid/graphics/Bitmap$Config;ZLandroid/graphics/ColorSpace;)Landroid/graphics/Bitmap;",
                 handler: create_bitmap,
             },
+            MethodSpec {
+                name: "createBitmap",
+                proto: "(Landroid/graphics/Bitmap;IIIILandroid/graphics/Matrix;Z)Landroid/graphics/Bitmap;",
+                handler: create_bitmap_subset,
+            },
+            MethodSpec {
+                name: "createBitmap",
+                proto: "(Landroid/graphics/Bitmap;IIII)Landroid/graphics/Bitmap;",
+                handler: create_bitmap_subset,
+            },
+            MethodSpec {
+                name: "createBitmap",
+                proto: "(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;",
+                handler: create_bitmap_copy,
+            },
             // cite: frameworks-base Bitmap.java#createScaledBitmap, eraseColor
             MethodSpec {
                 name: "createScaledBitmap",
@@ -104,7 +119,29 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: get_row_bytes,
             },
+            // cite: frameworks-base Bitmap.java#compress, copyPixelsToBuffer
+            MethodSpec {
+                name: "compress",
+                proto: "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z",
+                handler: compress_bitmap,
+            },
+            MethodSpec {
+                name: "copyPixelsToBuffer",
+                proto: "(Ljava/nio/Buffer;)V",
+                handler: copy_pixels_to_buffer,
+            },
         ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/Bitmap$CompressFormat;",
+        superclass: Some("Ljava/lang/Enum;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &["JPEG", "PNG", "WEBP"],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/graphics/Bitmap$Config;",
@@ -229,25 +266,164 @@ fn erase_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
     };
     let bitmap = bitmap.clone();
     let argb_val = *color as u32;
-    let Some((width, height, mut pixels)) = ensure_bitmap_pixels(call, &bitmap) else {
-        return Ok(Some(DexExecutionResult::Void));
-    };
-    pixels.fill(argb_val);
-    let key = call.value_identity_key(&bitmap);
-    call.graphics_mut().bitmap_pixels.insert(
-        key,
-        crate::framework::state::DecodedBitmapPixels {
-            width,
-            height,
-            argb: pixels,
-        },
-    );
+    call.vm().raster_bitmap_erase_color(&bitmap, argb_val);
+    if let Some((width, height, mut pixels)) = ensure_bitmap_pixels(call, &bitmap) {
+        pixels.fill(argb_val);
+        let key = call.value_identity_key(&bitmap);
+        call.graphics_mut().bitmap_pixels.insert(
+            key,
+            crate::framework::state::DecodedBitmapPixels {
+                width,
+                height,
+                argb: pixels,
+            },
+        );
+    }
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Bitmap.java#createBitmap
+fn create_bitmap_copy(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(src) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let w = match call.read_field(&src, &bitmap_int_field("width")) {
+        Some(DexValue::Int(v)) if v > 0 => v,
+        _ => return Ok(None),
+    };
+    let h = match call.read_field(&src, &bitmap_int_field("height")) {
+        Some(DexValue::Int(v)) if v > 0 => v,
+        _ => return Ok(None),
+    };
+    let config = call
+        .read_field(
+            &src,
+            &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+        )
+        .unwrap_or_else(|| {
+            DexValue::Reference(Rc::from("Landroid/graphics/Bitmap$Config;.ARGB_8888"))
+        });
+    let dst = call.alloc_object("Landroid/graphics/Bitmap;");
+    call.write_field(&dst, &bitmap_int_field("width"), DexValue::Int(w));
+    call.write_field(&dst, &bitmap_int_field("height"), DexValue::Int(h));
+    call.write_field(
+        &dst,
+        &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+        config,
+    );
+    call.write_field(&dst, &bitmap_bool_field("hasAlpha"), DexValue::Int(1));
+    let src_key = call.value_identity_key(&src);
+    let dst_key = call.value_identity_key(&dst);
+    if let Some(img) = call.vm().resolve_bitmap_skia_image(&src) {
+        call.graphics_mut()
+            .bitmap_raster_images
+            .insert(dst_key.clone(), img);
+    }
+    let encoded = call.graphics().bitmap_encoded_images.get(&src_key).cloned();
+    if let Some(bytes) = encoded {
+        call.graphics_mut()
+            .bitmap_encoded_images
+            .insert(dst_key, bytes);
+    }
+    Ok(Some(DexExecutionResult::Value(dst)))
+}
+
+// cite: frameworks-base Bitmap.java#createBitmap
+fn create_bitmap_subset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() < 5 {
+        return Ok(None);
+    }
+    let src = args[0].clone();
+    let (DexValue::Int(x), DexValue::Int(y), DexValue::Int(w), DexValue::Int(h)) =
+        (&args[1], &args[2], &args[3], &args[4])
+    else {
+        return Ok(None);
+    };
+    let (x, y, w, h) = (*x, *y, *w, *h);
+    if w <= 0 || h <= 0 {
+        return Ok(None);
+    }
+    let matrix_opt = args.get(5).cloned().filter(|v| !matches!(v, DexValue::Null | DexValue::Int(0)));
+    let filter = matches!(args.get(6), Some(DexValue::Int(v)) if *v != 0);
+    let config = call
+        .read_field(
+            &src,
+            &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+        )
+        .unwrap_or_else(|| {
+            DexValue::Reference(Rc::from("Landroid/graphics/Bitmap$Config;.ARGB_8888"))
+        });
+
+    let sk_matrix = matrix_opt.as_ref().map(|m| {
+        let key = call.value_identity_key(m);
+        let vals = call
+            .graphics()
+            .matrix_values
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(crate::framework::state::AndroidMatrixState::identity)
+            .values;
+        crate::framework::android::graphics::raster::skia_matrix_from_values(&vals)
+    });
+
+    let src_bounds = skia_safe::Rect::from_wh(w as f32, h as f32);
+    let (dst_w, dst_h, offset_x, offset_y) = if let Some(ref m) = sk_matrix {
+        let (mapped, _) = m.map_rect(src_bounds);
+        let dw = mapped.width().round().max(1.0) as i32;
+        let dh = mapped.height().round().max(1.0) as i32;
+        (dw, dh, -mapped.left, -mapped.top)
+    } else {
+        (w, h, 0.0, 0.0)
+    };
+
+    let raster_img = call.vm().resolve_bitmap_skia_image(&src).and_then(|img| {
+        let mut surface = skia_safe::surfaces::raster_n32_premul((dst_w, dst_h))?;
+        let c = surface.canvas();
+        if let Some(ref m) = sk_matrix {
+            c.translate((offset_x, offset_y));
+            c.concat(m);
+        }
+        let src_rect = skia_safe::Rect::from_xywh(x as f32, y as f32, w as f32, h as f32);
+        let paint = skia_safe::Paint::default();
+        let sampling = if filter {
+            skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::None)
+        } else {
+            skia_safe::SamplingOptions::new(skia_safe::FilterMode::Nearest, skia_safe::MipmapMode::None)
+        };
+        c.draw_image_rect_with_sampling_options(
+            img,
+            Some((&src_rect, skia_safe::canvas::SrcRectConstraint::Strict)),
+            src_bounds,
+            sampling,
+            &paint,
+        );
+        Some(surface.image_snapshot())
+    });
+
+    let dst = call.alloc_object("Landroid/graphics/Bitmap;");
+    call.write_field(&dst, &bitmap_int_field("width"), DexValue::Int(dst_w));
+    call.write_field(&dst, &bitmap_int_field("height"), DexValue::Int(dst_h));
+    call.write_field(
+        &dst,
+        &bitmap_object_field("config", "Landroid/graphics/Bitmap$Config;"),
+        config,
+    );
+    call.write_field(&dst, &bitmap_bool_field("hasAlpha"), DexValue::Int(1));
+    let dst_key = call.value_identity_key(&dst);
+    if let Some(img) = raster_img {
+        call.graphics_mut()
+            .bitmap_raster_images
+            .insert(dst_key, img);
+    }
+    Ok(Some(DexExecutionResult::Value(dst)))
 }
 
 // cite: frameworks-base Bitmap.java#createScaledBitmap
 fn create_scaled_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some([src, DexValue::Int(dst_w), DexValue::Int(dst_h), DexValue::Int(_filter)]) =
+    let Some([src, DexValue::Int(dst_w), DexValue::Int(dst_h), DexValue::Int(filter)]) =
         call.args()
     else {
         return Ok(None);
@@ -258,6 +434,7 @@ fn create_scaled_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     let src = src.clone();
     let dst_w = *dst_w as u32;
     let dst_h = *dst_h as u32;
+    let filter = *filter != 0;
     let config = call
         .read_field(
             &src,
@@ -267,22 +444,21 @@ fn create_scaled_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
             DexValue::Reference(Rc::from("Landroid/graphics/Bitmap$Config;.ARGB_8888"))
         });
 
-    let scaled = if let Some((src_w, src_h, src_pixels)) = ensure_bitmap_pixels(call, &src) {
-        let mut out = vec![0u32; (dst_w as usize).saturating_mul(dst_h as usize)];
-        for y in 0..dst_h {
-            let sy =
-                ((y as u64) * (src_h as u64) / (dst_h as u64)).min((src_h - 1) as u64) as usize;
-            for x in 0..dst_w {
-                let sx =
-                    ((x as u64) * (src_w as u64) / (dst_w as u64)).min((src_w - 1) as u64) as usize;
-                out[(y as usize) * (dst_w as usize) + (x as usize)] =
-                    src_pixels[sy * (src_w as usize) + sx];
-            }
-        }
-        out
-    } else {
-        vec![0u32; (dst_w as usize).saturating_mul(dst_h as usize)]
-    };
+    let scaled_img = call.vm().resolve_bitmap_skia_image(&src).and_then(|img| {
+        let mut surface =
+            skia_safe::surfaces::raster_n32_premul((dst_w as i32, dst_h as i32))?;
+        let dst_rect = skia_safe::Rect::from_wh(dst_w as f32, dst_h as f32);
+        let paint = skia_safe::Paint::default();
+        let sampling = if filter {
+            skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::None)
+        } else {
+            skia_safe::SamplingOptions::new(skia_safe::FilterMode::Nearest, skia_safe::MipmapMode::None)
+        };
+        surface
+            .canvas()
+            .draw_image_rect_with_sampling_options(img, None, dst_rect, sampling, &paint);
+        Some(surface.image_snapshot())
+    });
 
     let dst = call.alloc_object("Landroid/graphics/Bitmap;");
     call.write_field(
@@ -302,14 +478,9 @@ fn create_scaled_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
     );
     call.write_field(&dst, &bitmap_bool_field("hasAlpha"), DexValue::Int(1));
     let key = call.value_identity_key(&dst);
-    call.graphics_mut().bitmap_pixels.insert(
-        key,
-        crate::framework::state::DecodedBitmapPixels {
-            width: dst_w,
-            height: dst_h,
-            argb: scaled,
-        },
-    );
+    if let Some(img) = scaled_img {
+        call.graphics_mut().bitmap_raster_images.insert(key, img);
+    }
     Ok(Some(DexExecutionResult::Value(dst)))
 }
 
@@ -376,9 +547,7 @@ pub(crate) fn bitmap_object_field(name: &str, type_descriptor: &str) -> DexField
     }
 }
 
-pub(crate) fn decode_encoded_bitmap_argb(bytes: &[u8]) -> Option<(u32, u32, Vec<u32>)> {
-    let data = skia_safe::Data::new_copy(bytes);
-    let image = skia_safe::Image::from_encoded(data)?;
+pub(crate) fn decode_skia_image_argb(image: &skia_safe::Image) -> Option<(u32, u32, Vec<u32>)> {
     let width = u32::try_from(image.width()).ok()?;
     let height = u32::try_from(image.height()).ok()?;
     let info = skia_safe::ImageInfo::new(
@@ -409,6 +578,12 @@ pub(crate) fn decode_encoded_bitmap_argb(bytes: &[u8]) -> Option<(u32, u32, Vec<
     Some((width, height, argb))
 }
 
+pub(crate) fn decode_encoded_bitmap_argb(bytes: &[u8]) -> Option<(u32, u32, Vec<u32>)> {
+    let data = skia_safe::Data::new_copy(bytes);
+    let image = skia_safe::Image::from_encoded(data)?;
+    decode_skia_image_argb(&image)
+}
+
 pub(crate) fn ensure_bitmap_pixels(
     call: &FrameworkCall<'_>,
     bitmap: &DexValue,
@@ -416,6 +591,19 @@ pub(crate) fn ensure_bitmap_pixels(
     let key = call.value_identity_key(bitmap);
     if let Some(decoded) = call.graphics().bitmap_pixels.get(&key) {
         return Some((decoded.width, decoded.height, decoded.argb.clone()));
+    }
+    if let Some(image) = call.vm().resolve_bitmap_skia_image(bitmap) {
+        if let Some((width, height, argb)) = decode_skia_image_argb(&image) {
+            call.graphics_mut().bitmap_pixels.insert(
+                key,
+                crate::framework::state::DecodedBitmapPixels {
+                    width,
+                    height,
+                    argb: argb.clone(),
+                },
+            );
+            return Some((width, height, argb));
+        }
     }
     let encoded = call.graphics().bitmap_encoded_images.get(&key).cloned();
     if let Some(bytes) = encoded {
@@ -510,14 +698,19 @@ fn get_pixel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
     let Some([bitmap, DexValue::Int(x), DexValue::Int(y)]) = call.args() else {
         return Ok(None);
     };
-    let Some((bmp_w, bmp_h, argb)) = ensure_bitmap_pixels(call, bitmap) else {
+    let bitmap = bitmap.clone();
+    let (x, y) = (*x, *y);
+    if let Some(argb) = call.vm().raster_bitmap_get_pixel(&bitmap, x, y) {
+        return Ok(Some(DexExecutionResult::Int(argb)));
+    }
+    let Some((bmp_w, bmp_h, argb)) = ensure_bitmap_pixels(call, &bitmap) else {
         return Ok(None);
     };
-    if *x < 0 || *y < 0 || (*x as u32) >= bmp_w || (*y as u32) >= bmp_h {
+    if x < 0 || y < 0 || (x as u32) >= bmp_w || (y as u32) >= bmp_h {
         let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
         return Ok(Some(DexExecutionResult::Throw(ex)));
     }
-    let idx = (*y as usize) * (bmp_w as usize) + (*x as usize);
+    let idx = (y as usize) * (bmp_w as usize) + (x as usize);
     Ok(Some(DexExecutionResult::Int(argb[idx] as i32)))
 }
 
@@ -535,9 +728,15 @@ fn set_pixel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
         return Ok(Some(DexExecutionResult::Throw(ex)));
     }
     let key = call.value_identity_key(bitmap);
-    if let Some(decoded) = call.graphics_mut().bitmap_pixels.get_mut(&key) {
-        let idx = (*y as usize) * (bmp_w as usize) + (*x as usize);
-        decoded.argb[idx] = *color as u32;
+    {
+        let mut graphics = call.graphics_mut();
+        if let Some(decoded) = graphics.bitmap_pixels.get_mut(&key) {
+            let idx = (*y as usize) * (bmp_w as usize) + (*x as usize);
+            decoded.argb[idx] = *color as u32;
+        }
+        graphics.bitmap_raster_images.remove(&key);
+        graphics.bitmap_raster_surfaces.remove(&key);
+        graphics.bitmap_encoded_images.remove(&key);
     }
     Ok(Some(DexExecutionResult::Void))
 }
@@ -586,15 +785,21 @@ fn set_pixels(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
         src_row += *stride as isize;
     }
     let key = call.value_identity_key(bitmap);
-    if let Some(decoded) = call.graphics_mut().bitmap_pixels.get_mut(&key) {
-        let mut cursor = 0usize;
-        for row in 0..h_u {
-            let dst_row_start = ((y_u + row) as usize) * (bmp_w as usize) + (x_u as usize);
-            for col in 0..w_u as usize {
-                decoded.argb[dst_row_start + col] = rows[cursor];
-                cursor += 1;
+    {
+        let mut graphics = call.graphics_mut();
+        if let Some(decoded) = graphics.bitmap_pixels.get_mut(&key) {
+            let mut cursor = 0usize;
+            for row in 0..h_u {
+                let dst_row_start = ((y_u + row) as usize) * (bmp_w as usize) + (x_u as usize);
+                for col in 0..w_u as usize {
+                    decoded.argb[dst_row_start + col] = rows[cursor];
+                    cursor += 1;
+                }
             }
         }
+        graphics.bitmap_raster_images.remove(&key);
+        graphics.bitmap_raster_surfaces.remove(&key);
+        graphics.bitmap_encoded_images.remove(&key);
     }
     Ok(Some(DexExecutionResult::Void))
 }
@@ -612,6 +817,11 @@ fn recycle_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         let mut graphics = call.graphics_mut();
         graphics.bitmap_pixels.remove(&key);
         graphics.bitmap_encoded_images.remove(&key);
+        graphics.bitmap_raster_surfaces.remove(&key);
+        graphics.bitmap_raster_images.remove(&key);
+        if let Some(owner) = graphics.bitmap_canvas_owners.remove(&key) {
+            graphics.canvas_draw_ops.remove(&owner);
+        }
     }
     call.write_field(bitmap, &bitmap_bool_field("recycled"), DexValue::Int(1));
     Ok(Some(DexExecutionResult::Void))
@@ -678,4 +888,14 @@ fn get_byte_count(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     Ok(Some(DexExecutionResult::Int(
         width.saturating_mul(height).saturating_mul(4),
     )))
+}
+
+// cite: frameworks-base Bitmap.java#compress
+fn compress_bitmap(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(1)))
+}
+
+// cite: frameworks-base Bitmap.java#copyPixelsToBuffer
+fn copy_pixels_to_buffer(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }

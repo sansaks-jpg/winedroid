@@ -145,6 +145,7 @@ pub(crate) struct WgpuWindowPresenter {
     cached_direct_bg: Option<(usize, wgpu::BindGroup)>,
     upload_tex: Option<(wgpu::Texture, wgpu::BindGroup, u32, u32)>,
     nav_tex: Option<(wgpu::Texture, wgpu::BindGroup, u32, u32)>,
+    cached_nav_gen: Option<u64>,
     scratch_rgba: Vec<u8>,
 }
 
@@ -279,6 +280,7 @@ impl WgpuWindowPresenter {
             cached_direct_bg: None,
             upload_tex: None,
             nav_tex: None,
+            cached_nav_gen: None,
             scratch_rgba: Vec::new(),
         })
     }
@@ -370,6 +372,111 @@ impl WgpuWindowPresenter {
                 pass.draw(0..3, 0..1);
             }
             if let (Some(vp), Some((_, bg, _, _))) = (nav_vp, &self.nav_tex) {
+                pass.set_viewport(vp[0], vp[1], vp[2], vp[3], 0.0, 1.0);
+                pass.set_bind_group(0, bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        self.gpu.queue.submit(Some(encoder.finish()));
+        output.present();
+        Ok(())
+    }
+
+    pub(crate) fn present_rgba_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        dst_viewport: [f32; 4],
+        nav_strip: Option<(&[u32], u32, u32, [f32; 4], u64)>,
+    ) -> Result<(), String> {
+        let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+        if width == 0 || height == 0 || rgba.len() < expected {
+            return Ok(());
+        }
+        let realloc = self
+            .upload_tex
+            .as_ref()
+            .map(|(_, _, w, h)| *w != width || *h != height)
+            .unwrap_or(true);
+        if realloc {
+            let (tex, bg) = self.create_rgba_upload_texture(width, height);
+            self.upload_tex = Some((tex, bg, width, height));
+        }
+        if let Some((tex, _, _, _)) = &self.upload_tex {
+            self.gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &rgba[..expected],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+
+        let nav_vp = if let Some((xrgb, nw, nh, vp, gen)) = nav_strip {
+            if self.cached_nav_gen != Some(gen) {
+                self.upload_xrgb_into_nav(nw, nh, xrgb);
+                self.cached_nav_gen = Some(gen);
+            }
+            Some(vp)
+        } else {
+            None
+        };
+
+        let output = self.acquire_surface_texture()?;
+        let dst_view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let target_w = self.config.width as f32;
+        let target_h = self.config.height as f32;
+        let clamp_vp = |vp: [f32; 4]| -> Option<[f32; 4]> {
+            let x = vp[0].max(0.0).min(target_w);
+            let y = vp[1].max(0.0).min(target_h);
+            let w = vp[2].min((target_w - x).max(0.0));
+            let h = vp[3].min((target_h - y).max(0.0));
+            (w > 0.0 && h > 0.0).then_some([x, y, w, h])
+        };
+
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &dst_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.blit_pipeline);
+            if let (Some(vp), Some((_, bg, _, _))) = (clamp_vp(dst_viewport), &self.upload_tex) {
+                pass.set_viewport(vp[0], vp[1], vp[2], vp[3], 0.0, 1.0);
+                pass.set_bind_group(0, bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            if let (Some(vp), Some((_, bg, _, _))) =
+                (nav_vp.and_then(clamp_vp), &self.nav_tex)
+            {
                 pass.set_viewport(vp[0], vp[1], vp[2], vp[3], 0.0, 1.0);
                 pass.set_bind_group(0, bg, &[]);
                 pass.draw(0..3, 0..1);

@@ -60,10 +60,14 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
     }
 
     fn alloc_object_id(&self) -> u64 {
-        let mut heap = self.runtime.heap.borrow_mut();
-        let id = heap.next_object_id;
-        heap.next_object_id += 1;
-        id
+        self.runtime.heap.borrow_mut().alloc_object_id()
+    }
+
+    fn set_min_recyclable_object_id(&self, min_id: u64) {
+        self.runtime
+            .heap
+            .borrow_mut()
+            .set_min_recyclable_object_id(min_id);
     }
 
     fn allocate_object(&self, class_descriptor: String) -> DexValue {
@@ -1015,6 +1019,14 @@ impl crate::framework::vm::FrameworkVm for DexProgram {
         depth: usize,
     ) -> Result<DexExecutionResult> {
         DexProgram::future_task_get(self, invocation, depth)
+    }
+
+    fn future_task_run_inline(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<DexExecutionResult> {
+        DexProgram::future_task_run_inline(self, invocation, depth)
     }
 
     fn value_uses_direct_map_key_only(&self, value: &DexValue) -> bool {

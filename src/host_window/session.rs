@@ -1295,6 +1295,29 @@ pub(in crate::host_window) fn click_rendered_view(
     click_rendered_target(host, RenderedClickTarget::View(view_id), label);
 }
 
+// cite: frameworks-base Dialog.java#onTouchEvent
+pub(in crate::host_window) fn is_point_outside_dialog_frame(
+    point: (f64, f64),
+    dialog_index: usize,
+    surface_width: u32,
+    surface_height: u32,
+) -> bool {
+    let Some((x, y)) = render_hit_point(point, surface_width, surface_height) else {
+        return false;
+    };
+    SessionState::with_active_render_surface(|surface| {
+        let surface = surface.borrow();
+        let Some(surface) = surface.as_ref() else {
+            return false;
+        };
+        let Some(dialog) = surface.dialogs.get(dialog_index) else {
+            return false;
+        };
+        let frame = activity_dialog_frame(surface_width, surface_height, dialog);
+        !frame.contains_host_point(x, y)
+    })
+}
+
 pub(in crate::host_window) fn click_rendered_point(
     host: &dyn SessionSurfaceHost,
     x: u32,
@@ -1311,6 +1334,33 @@ pub(in crate::host_window) fn click_rendered_point(
             "renderer point autoclick did not hit a rendered target\npoint: {x}:{y}"
         )));
     };
+    if let RenderedClickTarget::DialogSurface { dialog_index } = target {
+        if is_point_outside_dialog_frame((x as f64, y as f64), dialog_index, width, height) {
+            let _ = session_dispatch_host_input(
+                host,
+                crate::input::HostInputEvent::PointerDown {
+                    pointer_id: 0,
+                    x: x as f32,
+                    y: y as f32,
+                    button_state: crate::input_dispatcher::BUTTON_PRIMARY,
+                    tool_type: crate::input::PointerToolType::Finger,
+                    modifiers: 0,
+                },
+            )?;
+            let _ = session_dispatch_host_input(
+                host,
+                crate::input::HostInputEvent::PointerUp {
+                    pointer_id: 0,
+                    x: x as f32,
+                    y: y as f32,
+                    button_state: 0,
+                    tool_type: crate::input::PointerToolType::Finger,
+                    modifiers: 0,
+                },
+            )?;
+            return Ok(());
+        }
+    }
 
     click_rendered_target(host, target, label);
     Ok(())

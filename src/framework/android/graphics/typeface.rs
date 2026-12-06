@@ -59,6 +59,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "(Landroid/graphics/Typeface;IZ)Landroid/graphics/Typeface;",
             handler: create_from_typeface,
         },
+        // cite: frameworks-base Typeface.java#createFromAsset
+        MethodSpec {
+            name: "createFromAsset",
+            proto: "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/graphics/Typeface;",
+            handler: create_from_asset,
+        },
     ],
 }];
 
@@ -125,4 +131,43 @@ fn create_from_typeface(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
             i32::from(*italic != 0)
         )),
     ))))
+}
+
+// cite: frameworks-base Typeface.java#createFromAsset
+fn create_from_asset(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([_mgr, path_arg]) = call.args() else {
+        return Ok(None);
+    };
+    let Some(relative) = call.vm().string_text(path_arg) else {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    };
+    let trimmed = relative.trim_start_matches('/');
+    let apk_path = format!("assets/{trimmed}");
+    let tf_ref = DexValue::Reference(Rc::from(format!(
+        "Landroid/graphics/Typeface;:asset/{trimmed}"
+    )));
+    let key = call.value_identity_key(&tf_ref);
+    if !call
+        .vm()
+        .framework()
+        .graphics
+        .borrow()
+        .typeface_assets
+        .contains_key(&key)
+    {
+        if let Some(apk) = call.vm().cached_apk() {
+            if let Ok(Some(bytes)) = apk.read_optional_file(&apk_path) {
+                if let Some(tf) = skia_safe::FontMgr::new().new_from_data(&bytes, None) {
+                    call.vm()
+                        .framework()
+                        .graphics
+                        .borrow_mut()
+                        .typeface_assets
+                        .insert(key, tf);
+                }
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Value(tf_ref)))
 }

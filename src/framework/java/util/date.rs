@@ -65,7 +65,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore Calendar.java#getInstance, get
+            // cite: libcore Calendar.java#getInstance, get, setTime, setTimeInMillis, getTimeInMillis
             MethodSpec {
                 name: "getInstance",
                 proto: "()Ljava/util/Calendar;",
@@ -75,6 +75,21 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "get",
                 proto: "(I)I",
                 handler: calendar_get,
+            },
+            MethodSpec {
+                name: "setTime",
+                proto: "(Ljava/util/Date;)V",
+                handler: calendar_set_time,
+            },
+            MethodSpec {
+                name: "setTimeInMillis",
+                proto: "(J)V",
+                handler: calendar_set_time_in_millis,
+            },
+            MethodSpec {
+                name: "getTimeInMillis",
+                proto: "()J",
+                handler: calendar_get_time_in_millis,
             },
         ],
     },
@@ -181,12 +196,143 @@ fn date_get_time(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResu
     Ok(Some(DexExecutionResult::Value(DexValue::Long(millis))))
 }
 
-fn calendar_get_instance(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
-        Rc::from("Ljava/util/Calendar;.bootstrap"),
-    ))))
+fn calendar_get_instance(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let cal = DexValue::Reference(Rc::from("Ljava/util/Calendar;.bootstrap"));
+    let now = call.vm().current_wall_clock_millis();
+    call.write_field(&cal, &date_millis_field(), DexValue::Long(now));
+    Ok(Some(DexExecutionResult::Value(cal)))
 }
 
+// cite: libcore Calendar.java#setTime
+fn calendar_set_time(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([cal, date]) = call.args() else {
+        return Ok(None);
+    };
+    let (cal, date) = (cal.clone(), date.clone());
+    if matches!(date, DexValue::Null | DexValue::Int(0)) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let millis = match call.read_field(&date, &date_millis_field()) {
+        Some(DexValue::Long(m)) => m,
+        _ => call.vm().current_wall_clock_millis(),
+    };
+    call.write_field(&cal, &date_millis_field(), DexValue::Long(millis));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Calendar.java#setTimeInMillis
+fn calendar_set_time_in_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(cal) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let Some(DexValue::Long(millis)) = call.arg(1) else {
+        return Ok(None);
+    };
+    call.write_field(&cal, &date_millis_field(), DexValue::Long(*millis));
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: libcore Calendar.java#getTimeInMillis
+fn calendar_get_time_in_millis(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(cal) = call.arg(0) else {
+        return Ok(None);
+    };
+    let millis = match call.read_field(cal, &date_millis_field()) {
+        Some(DexValue::Long(m)) => m,
+        _ => call.vm().current_wall_clock_millis(),
+    };
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(millis))))
+}
+
+fn unix_days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + (doe as i64) - 719_468
+}
+
+#[cfg(windows)]
+fn local_offset_secs_and_dst_ms(unix_secs: i64) -> (i64, i32) {
+    #[repr(C)]
+    struct CrtTm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+    }
+    extern "C" {
+        fn _localtime64_s(tm: *mut CrtTm, timer: *const i64) -> i32;
+    }
+    let mut tm = CrtTm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+    };
+    let rc = unsafe { _localtime64_s(&mut tm, &unix_secs) };
+    if rc != 0 {
+        return (0, 0);
+    }
+    let local_days = unix_days_from_civil(
+        i64::from(tm.tm_year) + 1900,
+        i64::from(tm.tm_mon) + 1,
+        i64::from(tm.tm_mday),
+    );
+    let local_secs = local_days * 86_400
+        + i64::from(tm.tm_hour) * 3600
+        + i64::from(tm.tm_min) * 60
+        + i64::from(tm.tm_sec);
+    let dst_ms = if tm.tm_isdst > 0 { 3_600_000 } else { 0 };
+    (local_secs - unix_secs, dst_ms)
+}
+
+#[cfg(unix)]
+fn local_offset_secs_and_dst_ms(unix_secs: i64) -> (i64, i32) {
+    let t = unix_secs as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ptr = unsafe { libc::localtime_r(&t, &mut tm) };
+    if ptr.is_null() {
+        return (0, 0);
+    }
+    let dst_ms = if tm.tm_isdst > 0 { 3_600_000 } else { 0 };
+    (tm.tm_gmtoff as i64, dst_ms)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn local_offset_secs_and_dst_ms(_unix_secs: i64) -> (i64, i32) {
+    (0, 0)
+}
+
+fn civil_from_unix_days(z: i64) -> (i32, i32, i32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as i32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as i32;
+    let year = (if m <= 2 { y + 1 } else { y }) as i32;
+    (year, m - 1, d)
+}
+
+// cite: libcore Calendar.java#get, YEAR, MONTH, DAY_OF_MONTH, DAY_OF_WEEK, HOUR, HOUR_OF_DAY, MINUTE, SECOND, MILLISECOND, ZONE_OFFSET, DST_OFFSET
 fn calendar_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(args) = call.args() else {
         return Ok(None);
@@ -197,10 +343,38 @@ fn calendar_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
     let DexValue::Int(field) = args[1] else {
         return Ok(None);
     };
-    match field {
-        11 => Ok(Some(DexExecutionResult::Int(12))),
-        _ => Ok(None),
-    }
+    let millis = match call.read_field(&args[0], &date_millis_field()) {
+        Some(DexValue::Long(m)) => m,
+        _ => call.vm().current_wall_clock_millis(),
+    };
+    let utc_secs = millis.div_euclid(1000);
+    let ms = millis.rem_euclid(1000) as i32;
+    let (offset_secs, dst_ms) = local_offset_secs_and_dst_ms(utc_secs);
+    let local_secs = utc_secs.saturating_add(offset_secs);
+    let days = local_secs.div_euclid(86_400);
+    let sec_of_day = local_secs.rem_euclid(86_400);
+    let hour_of_day = (sec_of_day / 3600) as i32;
+    let minute = ((sec_of_day % 3600) / 60) as i32;
+    let second = (sec_of_day % 60) as i32;
+    let (year, month, day_of_month) = civil_from_unix_days(days);
+    let day_of_week = ((days + 4).rem_euclid(7) + 1) as i32;
+    let zone_offset_ms = ((offset_secs * 1000) as i32).saturating_sub(dst_ms);
+    let val = match field {
+        1 => year,
+        2 => month,
+        5 => day_of_month,
+        7 => day_of_week,
+        9 => i32::from(hour_of_day >= 12),
+        10 => hour_of_day % 12,
+        11 => hour_of_day,
+        12 => minute,
+        13 => second,
+        14 => ms,
+        15 => zone_offset_ms,
+        16 => dst_ms,
+        _ => return Ok(None),
+    };
+    Ok(Some(DexExecutionResult::Int(val)))
 }
 
 fn random_init(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

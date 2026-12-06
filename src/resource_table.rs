@@ -410,6 +410,62 @@ impl ResourceTable {
             }))
     }
 
+    // cite: frameworks-base ResourceTypes.h#ResTable_type, ResTable_entry
+    pub fn resolve_all_file_candidates(&self, resource_id: u32) -> Result<Vec<String>> {
+        const MAX_REFERENCE_HOPS: usize = 16;
+        let data = self.data.as_ref();
+        let mut results = Vec::new();
+        let mut seen_paths = BTreeSet::new();
+        let mut queue = std::collections::VecDeque::from([resource_id]);
+        let mut visited_ids = BTreeSet::from([resource_id]);
+
+        while let Some(current_id) = queue.pop_front() {
+            let package_id = current_id >> 24;
+            let target_type_id = ((current_id >> 16) & 0xff) as u8;
+            for package in &self.packages {
+                if package.package_id != package_id {
+                    continue;
+                }
+                let Some(type_chunks) = package.type_chunks_by_id.get(&target_type_id) else {
+                    continue;
+                };
+                for chunk in type_chunks {
+                    let Some(candidate) = resolve_value_candidate_in_type(
+                        data,
+                        chunk.offset,
+                        chunk.end,
+                        chunk.header,
+                        &self.global_strings,
+                        &package.type_strings,
+                        &package.key_strings,
+                        target_type_id,
+                        current_id,
+                    )?
+                    else {
+                        continue;
+                    };
+                    match candidate.value.value {
+                        ResourcePrimitive::String(path) => {
+                            if seen_paths.insert(path.clone()) {
+                                results.push(path);
+                            }
+                        }
+                        ResourcePrimitive::Reference(next_id) => {
+                            if visited_ids.len() < MAX_REFERENCE_HOPS
+                                && visited_ids.insert(next_id)
+                            {
+                                queue.push_back(next_id);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        Ok(results)
+    }
+
     pub fn find_resource_id(&self, type_name: &str, key_name: &str) -> Result<Option<u32>> {
         {
             let cache = self
@@ -2946,6 +3002,36 @@ mod tests {
             .expect("id name index should succeed")
             .get(&0x7f01_0000)
             .is_some_and(|name| name.ends_with(":id/action_ok")));
+    }
+
+    // cite: frameworks-base ResourceTypes.h#ResTable_type, ResTable_entry
+    #[test]
+    fn resolve_all_file_candidates_collects_multiple_density_configs() {
+        let global_strings = string_pool(&[
+            "res/mipmap-mdpi/ic_launcher.png",
+            "res/mipmap-xxhdpi/ic_launcher.png",
+        ]);
+        let table_bytes = minimal_resource_table_with_type_chunks(
+            global_strings,
+            "mipmap",
+            "ic_launcher",
+            vec![
+                type_chunk_with_config(VALUE_TYPE_STRING, 0, res_table_config(4, 0)),
+                type_chunk_with_config(VALUE_TYPE_STRING, 1, res_table_config(26, 0)),
+            ],
+        );
+        let table = ResourceTable::parse(table_bytes).expect("table should parse");
+        let candidates = table
+            .resolve_all_file_candidates(0x7f01_0000)
+            .expect("resolve_all_file_candidates should succeed");
+
+        assert_eq!(
+            candidates,
+            vec![
+                "res/mipmap-mdpi/ic_launcher.png".to_owned(),
+                "res/mipmap-xxhdpi/ic_launcher.png".to_owned(),
+            ]
+        );
     }
 }
 

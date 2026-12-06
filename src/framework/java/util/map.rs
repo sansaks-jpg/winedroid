@@ -33,6 +33,12 @@ const MAP_METHODS: &[MethodSpec] = &[
         proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
         handler: map_put,
     },
+    // cite: libcore Map.java#putIfAbsent
+    MethodSpec {
+        name: "putIfAbsent",
+        proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_put_if_absent,
+    },
     MethodSpec {
         name: "putAll",
         proto: "(Ljava/util/Map;)V",
@@ -95,6 +101,12 @@ const ABSTRACT_MAP_METHODS: &[MethodSpec] = &[
         name: "put",
         proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
         handler: map_put,
+    },
+    // cite: libcore Map.java#putIfAbsent
+    MethodSpec {
+        name: "putIfAbsent",
+        proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_put_if_absent,
     },
     MethodSpec {
         name: "putAll",
@@ -184,6 +196,12 @@ const HASH_MAP_METHODS: &[MethodSpec] = &[
         proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
         handler: map_put,
     },
+    // cite: libcore Map.java#putIfAbsent
+    MethodSpec {
+        name: "putIfAbsent",
+        proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_put_if_absent,
+    },
     MethodSpec {
         name: "putAll",
         proto: "(Ljava/util/Map;)V",
@@ -232,6 +250,18 @@ const SIMPLE_MAP_IMPL_METHODS: &[MethodSpec] = &[
         proto: "()V",
         handler: void_noop,
     },
+    // cite: libcore TreeMap.java#TreeMap
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/util/Comparator;)V",
+        handler: void_noop,
+    },
+    // cite: libcore EnumMap.java#EnumMap
+    MethodSpec {
+        name: "<init>",
+        proto: "(Ljava/lang/Class;)V",
+        handler: void_noop,
+    },
     MethodSpec {
         name: "<init>",
         proto: "(I)V",
@@ -261,6 +291,12 @@ const SIMPLE_MAP_IMPL_METHODS: &[MethodSpec] = &[
         name: "put",
         proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
         handler: map_put,
+    },
+    // cite: libcore Map.java#putIfAbsent
+    MethodSpec {
+        name: "putIfAbsent",
+        proto: "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+        handler: map_put_if_absent,
     },
     MethodSpec {
         name: "putAll",
@@ -438,6 +474,22 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         instance_fields: &[],
         methods: SIMPLE_MAP_IMPL_METHODS,
     },
+    // cite: libcore EnumMap.java#EnumMap
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/EnumMap;",
+        superclass: Some("Ljava/util/AbstractMap;"),
+        interfaces: &[
+            "Ljava/util/Map;",
+            "Ljava/lang/Cloneable;",
+            "Ljava/io/Serializable;",
+        ],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: SIMPLE_MAP_IMPL_METHODS,
+    },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/ConcurrentMap;",
         superclass: None,
@@ -447,7 +499,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: MAP_METHODS,
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/ConcurrentHashMap;",
@@ -516,6 +568,16 @@ fn map_put(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
         .vm()
         .write_hash_map_value(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn map_put_if_absent(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .hash_map_put_if_absent(invocation)
         .map(DexExecutionResult::Value))
 }
 

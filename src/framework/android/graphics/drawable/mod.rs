@@ -62,6 +62,53 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(ZZ)Z",
                 handler: drawable_set_visible,
             },
+            // cite: frameworks-base Drawable.java#setBounds, setAlpha, setCallback, setColorFilter, getPadding
+            MethodSpec {
+                name: "setBounds",
+                proto: "(IIII)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setAlpha",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setCallback",
+                proto: "(Landroid/graphics/drawable/Drawable$Callback;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setColorFilter",
+                proto: "(ILandroid/graphics/PorterDuff$Mode;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getPadding",
+                proto: "(Landroid/graphics/Rect;)Z",
+                handler: drawable_get_padding,
+            },
+            // cite: frameworks-base Drawable.java#getIntrinsicWidth, getIntrinsicHeight, draw, getBounds
+            MethodSpec {
+                name: "getIntrinsicWidth",
+                proto: "()I",
+                handler: drawable_get_intrinsic_size,
+            },
+            MethodSpec {
+                name: "getIntrinsicHeight",
+                proto: "()I",
+                handler: drawable_get_intrinsic_size,
+            },
+            MethodSpec {
+                name: "draw",
+                proto: "(Landroid/graphics/Canvas;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getBounds",
+                proto: "()Landroid/graphics/Rect;",
+                handler: drawable_get_bounds,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -110,6 +157,39 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[],
+    },
+    // cite: frameworks-base TransitionDrawable.java#TransitionDrawable, setCrossFadeEnabled, startTransition, reverseTransition, resetTransition
+    FrameworkClassSpec {
+        descriptor: "Landroid/graphics/drawable/TransitionDrawable;",
+        superclass: Some("Landroid/graphics/drawable/LayerDrawable;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "setCrossFadeEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "startTransition",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "reverseTransition",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "resetTransition",
+                proto: "()V",
+                handler: noop_void,
+            },
+        ],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/graphics/drawable/RippleDrawable;",
@@ -200,7 +280,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         enum_constants: &[],
         static_fields: &[],
         instance_fields: &[],
-        methods: &[],
+        methods: &[
+            // cite: frameworks-base InsetDrawable.java#InsetDrawable
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/drawable/Drawable;IIII)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/drawable/Drawable;I)V",
+                handler: noop_void,
+            },
+        ],
     },
 ];
 
@@ -389,4 +481,52 @@ fn ripple_drawable_set_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexE
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
+}
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Drawable.java#getPadding
+fn drawable_get_padding(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([_drawable, rect]) = call.args() else {
+        return Ok(None);
+    };
+    if call.value_is_object_like(rect) {
+        let rect = rect.clone();
+        for name in ["left", "top", "right", "bottom"] {
+            call.write_field(
+                &rect,
+                &DexFieldId {
+                    class_descriptor: "Landroid/graphics/Rect;".to_owned(),
+                    type_descriptor: "I".to_owned(),
+                    name: name.to_owned(),
+                },
+                DexValue::Int(0),
+            );
+        }
+    }
+    Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base Drawable.java#getIntrinsicWidth, getIntrinsicHeight
+fn drawable_get_intrinsic_size(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(96)))
+}
+
+// cite: frameworks-base Drawable.java#getBounds
+fn drawable_get_bounds(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let rect = call.alloc_object("Landroid/graphics/Rect;");
+    for (name, val) in [("left", 0), ("top", 0), ("right", 96), ("bottom", 96)] {
+        call.write_field(
+            &rect,
+            &DexFieldId {
+                class_descriptor: "Landroid/graphics/Rect;".to_owned(),
+                type_descriptor: "I".to_owned(),
+                name: name.to_owned(),
+            },
+            DexValue::Int(val),
+        );
+    }
+    Ok(Some(DexExecutionResult::Value(rect)))
 }

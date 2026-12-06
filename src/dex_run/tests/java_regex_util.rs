@@ -222,7 +222,7 @@ fn builtin_calendar_get_instance_returns_bootstrap_calendar() {
     ]);
     let unsupported_invocation = test_invocation(vec![
         DexValue::Reference(std::rc::Rc::from("Ljava/util/Calendar;.bootstrap")),
-        DexValue::Int(1),
+        DexValue::Int(999),
     ]);
 
     assert_eq!(
@@ -231,10 +231,10 @@ fn builtin_calendar_get_instance_returns_bootstrap_calendar() {
             std::rc::Rc::from("Ljava/util/Calendar;.bootstrap")
         )))
     );
-    assert_eq!(
+    assert!(matches!(
         program.invoke_builtin_method(&get, Some(&hour_invocation)),
-        Some(DexExecutionResult::Int(BOOTSTRAP_HOUR_OF_DAY))
-    );
+        Some(DexExecutionResult::Int(hour)) if (0..=23).contains(&hour)
+    ));
     assert_eq!(
         program.invoke_builtin_method(&get, Some(&unsupported_invocation)),
         None
@@ -470,6 +470,62 @@ fn builtin_matcher_matches_forces_lazy_optional_group_to_span_whole_input() {
         ])),
     ) else {
         panic!("Pattern.matcher did not return a matcher");
+    };
+
+    assert_eq!(
+        program.invoke_builtin_method(&matches, Some(&test_invocation(vec![matcher]))),
+        Some(DexExecutionResult::Int(1))
+    );
+}
+
+#[test]
+fn pattern_compile_translates_java_space_char_and_matches_trimmed_input() {
+    // cite: libcore Pattern.java#compile
+    let program = DexProgram::new(Vec::new());
+    let compile = DexMethodId {
+        class_descriptor: "Ljava/util/regex/Pattern;".to_owned(),
+        name: "compile".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/regex/Pattern;".to_owned(),
+            parameters: vec!["Ljava/lang/String;".to_owned()],
+        },
+    };
+    let matcher_method = DexMethodId {
+        class_descriptor: "Ljava/util/regex/Pattern;".to_owned(),
+        name: "matcher".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/util/regex/Matcher;".to_owned(),
+            parameters: vec!["Ljava/lang/CharSequence;".to_owned()],
+        },
+    };
+    let matches = DexMethodId {
+        class_descriptor: "Ljava/util/regex/Matcher;".to_owned(),
+        name: "matches".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "Z".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+
+    let Some(DexExecutionResult::Value(pattern)) = program.invoke_builtin_method(
+        &compile,
+        Some(&test_invocation(vec![DexValue::String(std::rc::Rc::from(
+            "^[\\s|\\p{javaSpaceChar}]*(.*)[\\s|\\p{javaSpaceChar}]*$",
+        ))])),
+    ) else {
+        panic!("Pattern.compile with javaSpaceChar failed");
+    };
+    let Some(DexExecutionResult::Value(matcher)) = program.invoke_builtin_method(
+        &matcher_method,
+        Some(&test_invocation(vec![
+            pattern,
+            DexValue::String(std::rc::Rc::from(" \u{00A0}Lawnchair ")),
+        ])),
+    ) else {
+        panic!("Pattern.matcher failed");
     };
 
     assert_eq!(

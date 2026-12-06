@@ -87,6 +87,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Z",
                 handler: get_boolean,
             },
+            // cite: frameworks-base Resources.java#getInteger
+            MethodSpec {
+                name: "getInteger",
+                proto: "(I)I",
+                handler: get_integer,
+            },
             // cite: frameworks-base Resources.java#getString
             MethodSpec {
                 name: "getString",
@@ -252,6 +258,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()V",
                 handler: xml_parser_close,
             },
+            // cite: frameworks-base AttributeSet.java#getAttributeResourceValue
+            MethodSpec {
+                name: "getAttributeResourceValue",
+                proto: "(Ljava/lang/String;Ljava/lang/String;I)I",
+                handler: xml_parser_get_attribute_resource_value,
+            },
         ],
     },
 ];
@@ -389,6 +401,22 @@ fn get_boolean(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult
         Ok(None) => Ok(Some(DexExecutionResult::Throw(
             call.vm()
                 .resource_not_found_for_request(invocation, "boolean"),
+        ))),
+        Err(error) => Ok(Some(DexExecutionResult::Throw(
+            call.vm().resource_not_found_exception(error),
+        ))),
+    }
+}
+
+fn get_integer(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    match call.vm().resources_get_integer(invocation) {
+        Ok(Some(value)) => Ok(Some(DexExecutionResult::Int(value))),
+        Ok(None) => Ok(Some(DexExecutionResult::Throw(
+            call.vm()
+                .resource_not_found_for_request(invocation, "integer"),
         ))),
         Err(error) => Ok(Some(DexExecutionResult::Throw(
             call.vm().resource_not_found_exception(error),
@@ -624,4 +652,18 @@ fn xml_parser_close(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .vm()
         .xml_resource_parser_close(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base AttributeSet.java#getAttributeResourceValue
+fn xml_parser_get_attribute_resource_value(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let default_val = match args.get(3) {
+        Some(DexValue::Int(v)) => *v,
+        _ => 0,
+    };
+    Ok(Some(DexExecutionResult::Int(default_val)))
 }

@@ -2149,9 +2149,14 @@ impl dyn FrameworkVm + '_ {
         match result {
             DexExecutionResult::Void => return Ok(true),
             DexExecutionResult::Parked(execution) => {
+                let park_info = format!(
+                    "timeout_nanos={:?} waiting_class={:?}",
+                    execution.park_timeout_nanos(),
+                    execution.waiting_class_descriptor()
+                );
                 self.discard_parked_execution(&execution);
                 return Err(WinedroidError::new(format!(
-                    "runtime View method parked without a guest-thread scheduler\nclass: {class_descriptor}\nmethod: {}",
+                    "runtime View method parked without a guest-thread scheduler\nclass: {class_descriptor}\nmethod: {}\npark: {park_info}",
                     method.display_signature()
                 )));
             }

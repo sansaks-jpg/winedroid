@@ -93,6 +93,8 @@ struct DesktopApp {
     wgpu_present_scratch: Vec<u32>,
     #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
     cached_nav_strip: Option<(crate::ui::GuiNavBarState, Option<u32>, u32, u32, Vec<u32>)>,
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    cached_nav_strip_gen: u64,
     last_surface_size: Option<(NonZeroU32, NonZeroU32)>,
     title: String,
     logical_size: (u32, u32),
@@ -124,6 +126,8 @@ impl DesktopApp {
             wgpu_present_scratch: Vec::new(),
             #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
             cached_nav_strip: None,
+            #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+            cached_nav_strip_gen: 0,
             last_surface_size: None,
             title: request.title.clone(),
             logical_size: (request.width, request.height),
@@ -327,6 +331,7 @@ impl DesktopApp {
                     app_width, nav_state, window_bg, scale,
                 )?;
                 self.cached_nav_strip = Some((nav_state, window_bg, nw, nh, pixels));
+                self.cached_nav_strip_gen = self.cached_nav_strip_gen.wrapping_add(1);
             }
         }
         let Some(presenter) = self.wgpu_presenter.as_mut() else {
@@ -351,6 +356,102 @@ impl DesktopApp {
         Ok(true)
     }
 
+    #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+    fn try_present_direct_rgba(
+        &mut self,
+        app_width: u32,
+        app_height: u32,
+        pixel_w: u32,
+        pixel_h: u32,
+        scale: f32,
+    ) -> Result<bool> {
+        if self.wgpu_presenter.is_none() {
+            return Ok(false);
+        }
+        let rgba_frame =
+            with_scrolled_active_render_surface(app_width, app_height, |render_state| {
+                if !render_state.text_elements.is_empty()
+                    || !render_state.overlays.is_empty()
+                    || !render_state.dialogs.is_empty()
+                    || !render_state.window_layers.is_empty()
+                    || render_state.action_bar.is_some()
+                    || render_state.floating_panel.is_some()
+                    || render_state.runtime_canvas_frames.len() != 1
+                {
+                    return None;
+                }
+                let frame = &render_state.runtime_canvas_frames[0];
+                if frame.ops.len() != 1 {
+                    return None;
+                }
+                match &frame.ops[0] {
+                    crate::ui::ActivityRuntimeCanvasOp::RgbaImage {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        width,
+                        height,
+                        rgba,
+                    } => {
+                        let x = (frame.x as f32 + *left) * scale;
+                        let y = (frame.y as f32 + *top) * scale;
+                        let w = (*right - *left) * scale;
+                        let h = (*bottom - *top) * scale;
+                        Some((
+                            [x, y, w, h],
+                            render_state.window_background,
+                            *width,
+                            *height,
+                            Arc::clone(rgba),
+                        ))
+                    }
+                    _ => None,
+                }
+            })
+            .flatten();
+
+        let Some((dst_vp, window_bg, src_w, src_h, rgba)) = rgba_frame else {
+            return Ok(false);
+        };
+        let nav_bar = self.nav_bar_render_state();
+        if let Some(nav_state) = nav_bar {
+            let need_nav = self
+                .cached_nav_strip
+                .as_ref()
+                .map(|(st, bg, _, _, _)| *st != nav_state || *bg != window_bg)
+                .unwrap_or(true);
+            if need_nav {
+                let (pixels, nw, nh) = skia_renderer::render_gui_nav_bar_pixels_scaled(
+                    app_width, nav_state, window_bg, scale,
+                )?;
+                self.cached_nav_strip = Some((nav_state, window_bg, nw, nh, pixels));
+                self.cached_nav_strip_gen = self.cached_nav_strip_gen.wrapping_add(1);
+            }
+        }
+        let Some(presenter) = self.wgpu_presenter.as_mut() else {
+            return Ok(false);
+        };
+        presenter.resize(pixel_w, pixel_h);
+        let nav_gen = self.cached_nav_strip_gen;
+        let nav_strip = nav_bar.and_then(|_| {
+            self.cached_nav_strip.as_ref().map(|(_, _, nw, nh, px)| {
+                let app_px_h = (app_height as f32 * scale).round();
+                let vp = [
+                    0.0,
+                    app_px_h,
+                    pixel_w as f32,
+                    (pixel_h as f32 - app_px_h).max(1.0),
+                ];
+                (px.as_slice(), *nw, *nh, vp, nav_gen)
+            })
+        });
+        presenter
+            .present_rgba_frame(src_w, src_h, &rgba, dst_vp, nav_strip)
+            .map_err(WinedroidError::new)?;
+        Ok(true)
+    }
+
     fn present(&mut self) -> Result<()> {
         let include_png = std::env::var_os("WINEDROID_RENDER_DUMP_PNG").is_some();
         if self.screenshot_flash.is_none() {
@@ -371,7 +472,10 @@ impl DesktopApp {
                 skia_renderer::scaled_surface_size(win_width, win_height, scale);
             #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
             if !include_png
-                && self.try_present_direct_gpu(app_width, app_height, pixel_w, pixel_h, scale)?
+                && (self.try_present_direct_gpu(app_width, app_height, pixel_w, pixel_h, scale)?
+                    || self.try_present_direct_rgba(
+                        app_width, app_height, pixel_w, pixel_h, scale,
+                    )?)
             {
                 return Ok(());
             }
@@ -639,6 +743,39 @@ impl DesktopApp {
                         }
                     }
                 }
+                if let RenderedClickTarget::DialogSurface { dialog_index } = target {
+                    if crate::host_window::session::is_point_outside_dialog_frame(
+                        gesture.last,
+                        dialog_index,
+                        width,
+                        height,
+                    ) {
+                        let down = HostInputEvent::PointerDown {
+                            pointer_id: 0,
+                            x: gesture.last.0 as f32,
+                            y: gesture.last.1 as f32,
+                            button_state: BUTTON_PRIMARY,
+                            tool_type: PointerToolType::Mouse,
+                            modifiers: desktop_meta_state(self.modifiers),
+                        };
+                        let up = HostInputEvent::PointerUp {
+                            pointer_id: 0,
+                            x: gesture.last.0 as f32,
+                            y: gesture.last.1 as f32,
+                            button_state: 0,
+                            tool_type: PointerToolType::Mouse,
+                            modifiers: desktop_meta_state(self.modifiers),
+                        };
+                        if let Err(error) = session_dispatch_host_input(&host, down) {
+                            self.set_error(error);
+                            return;
+                        }
+                        if let Err(error) = session_dispatch_host_input(&host, up) {
+                            self.set_error(error);
+                        }
+                        return;
+                    }
+                }
                 click_rendered_target(&host, target, "Host renderer click");
             }
             InteractivePointerReleaseAction::Ignore => {}
@@ -743,16 +880,32 @@ impl ApplicationHandler for DesktopApp {
                 return;
             }
         };
-        let surface = match Surface::new(&self.context, Arc::clone(&window)) {
-            Ok(surface) => surface,
-            Err(error) => {
-                self.set_error(error);
-                event_loop.exit();
-                return;
-            }
+        #[cfg(all(feature = "gpu", not(target_family = "wasm")))]
+        let has_gpu_presenter = {
+            let scale = window.scale_factor() as f32;
+            let (pixel_w, pixel_h) =
+                skia_renderer::scaled_surface_size(win_width, win_height, scale);
+            self.wgpu_presenter = crate::gles2::wgpu_presenter::WgpuWindowPresenter::try_new(
+                Arc::clone(&window),
+                pixel_w,
+                pixel_h,
+            );
+            self.wgpu_presenter.is_some()
         };
+        #[cfg(not(all(feature = "gpu", not(target_family = "wasm"))))]
+        let has_gpu_presenter = false;
+        if !has_gpu_presenter {
+            let surface = match Surface::new(&self.context, Arc::clone(&window)) {
+                Ok(surface) => surface,
+                Err(error) => {
+                    self.set_error(error);
+                    event_loop.exit();
+                    return;
+                }
+            };
+            self.surface = Some(surface);
+        }
         window.set_ime_allowed(self.interactive_input);
-        self.surface = Some(surface);
         self.last_surface_size = None;
         self.window = Some(window);
         self.window.as_ref().unwrap().request_redraw();

@@ -188,7 +188,7 @@ fn activity_runtime_canvas_op_line(op: &ActivityRuntimeCanvasOp) -> String {
             color_filter
                 .map(|filter| format!("0x{:08x}/{:?}", filter.color, filter.blend_mode))
                 .unwrap_or_else(|| "none".to_owned()),
-            encoded_image.as_ref().map(Vec::len).unwrap_or(0),
+            encoded_image.as_ref().map(|v| v.len()).unwrap_or(0),
             ops.len()
         ),
         ActivityRuntimeCanvasOp::RenderNode {

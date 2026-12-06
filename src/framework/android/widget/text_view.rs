@@ -131,10 +131,40 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Z",
                 handler: is_cursor_visible,
             },
-            // cite: frameworks-base TextView.java#setTypeface
+            // cite: frameworks-base TextView.java#setTypeface, setSingleLine, setHint, setImeOptions, setInputType
             MethodSpec {
                 name: "setTypeface",
                 proto: "(Landroid/graphics/Typeface;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setSingleLine",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setSingleLine",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setHint",
+                proto: "(Ljava/lang/CharSequence;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setHint",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setImeOptions",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setInputType",
+                proto: "(I)V",
                 handler: noop_void,
             },
             // cite: frameworks-base TextView.java#setEnabled
@@ -204,6 +234,43 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/widget/TextView$OnEditorActionListener;)V",
                 handler: set_on_editor_action_listener,
             },
+            // cite: frameworks-base TextView.java#getTextColors
+            MethodSpec {
+                name: "getTextColors",
+                proto: "()Landroid/content/res/ColorStateList;",
+                handler: get_text_colors,
+            },
+            // cite: frameworks-base TextView.java#setCompoundDrawablesRelativeWithIntrinsicBounds, setCompoundDrawablesWithIntrinsicBounds, setCompoundDrawablePadding, setShadowLayer, setHintTextColor, getHint
+            MethodSpec {
+                name: "setCompoundDrawablesRelativeWithIntrinsicBounds",
+                proto: "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setCompoundDrawablesWithIntrinsicBounds",
+                proto: "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setCompoundDrawablePadding",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setShadowLayer",
+                proto: "(FFFI)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setHintTextColor",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getHint",
+                proto: "()Ljava/lang/CharSequence;",
+                handler: get_hint,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -221,6 +288,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base TextView.java#getTextColors
+fn get_text_colors(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let csl = call.alloc_object("Landroid/content/res/ColorStateList;");
+    Ok(Some(DexExecutionResult::Value(csl)))
+}
+
+// cite: frameworks-base TextView.java#getHint
+fn get_hint(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(""),
+    ))))
 }
 
 // cite: frameworks-base TextView.java#setGravity

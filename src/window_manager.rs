@@ -669,7 +669,10 @@ impl WindowManagerState {
                     blocked_by_modal_window_id: None,
                 };
             }
-            if (flags & FLAG_WATCH_OUTSIDE_TOUCH) != 0 {
+            // cite: frameworks-base Dialog.java#onTouchEvent
+            if (flags & FLAG_WATCH_OUTSIDE_TOUCH) != 0
+                || (window.kind == WindowKind::Dialog && window.cancel_on_touch_outside)
+            {
                 watch_outside_window_ids.push(window.id);
             }
             let not_touch_modal = (flags & (FLAG_NOT_TOUCH_MODAL | FLAG_NOT_FOCUSABLE)) != 0;

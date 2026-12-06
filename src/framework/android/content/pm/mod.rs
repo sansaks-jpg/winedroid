@@ -50,6 +50,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/String;)Z",
                 handler: return_zero,
             },
+            // cite: frameworks-base PackageManager.java#setComponentEnabledSetting
+            MethodSpec {
+                name: "setComponentEnabledSetting",
+                proto: "(Landroid/content/ComponentName;II)V",
+                handler: set_component_enabled_setting,
+            },
             // cite: frameworks-base ApplicationPackageManager.java#checkPermission
             MethodSpec {
                 name: "checkPermission",
@@ -92,9 +98,19 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/Intent;I)Landroid/content/pm/ResolveInfo;",
                 handler: resolve_activity,
             },
-            // cite: frameworks-base PackageManager.java#queryIntentServices
+            // cite: frameworks-base PackageManager.java#queryIntentServices, queryIntentActivities, queryBroadcastReceivers
             MethodSpec {
                 name: "queryIntentServices",
+                proto: "(Landroid/content/Intent;I)Ljava/util/List;",
+                handler: query_empty_list,
+            },
+            MethodSpec {
+                name: "queryIntentActivities",
+                proto: "(Landroid/content/Intent;I)Ljava/util/List;",
+                handler: query_empty_list,
+            },
+            MethodSpec {
+                name: "queryBroadcastReceivers",
                 proto: "(Landroid/content/Intent;I)Ljava/util/List;",
                 handler: query_empty_list,
             },
@@ -103,6 +119,18 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getPackageInfo",
                 proto: "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
                 handler: get_package_info,
+            },
+            // cite: frameworks-base PackageManager.java#getUserBadgedLabel
+            MethodSpec {
+                name: "getUserBadgedLabel",
+                proto: "(Ljava/lang/CharSequence;Landroid/os/UserHandle;)Ljava/lang/CharSequence;",
+                handler: get_user_badged_label,
+            },
+            // cite: frameworks-base PackageManager.java#getPackageInstaller
+            MethodSpec {
+                name: "getPackageInstaller",
+                proto: "()Landroid/content/pm/PackageInstaller;",
+                handler: get_package_installer,
             },
             MethodSpec {
                 name: "getPackageInfo",
@@ -121,7 +149,198 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/content/pm/ApplicationInfo;)Ljava/lang/CharSequence;",
                 handler: get_application_label,
             },
+            // cite: frameworks-base PackageManager.java#isSafeMode
+            MethodSpec {
+                name: "isSafeMode",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            // cite: frameworks-base PackageManager.java#getInstalledPackages
+            MethodSpec {
+                name: "getInstalledPackages",
+                proto: "(I)Ljava/util/List;",
+                handler: get_installed_packages,
+            },
         ],
+    },
+    // cite: frameworks-base LauncherApps.java#LauncherApps, registerCallback, unregisterCallback, getActivityList, hasShortcutHostPermission
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/pm/LauncherApps;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "registerCallback",
+                proto: "(Landroid/content/pm/LauncherApps$Callback;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "registerCallback",
+                proto: "(Landroid/content/pm/LauncherApps$Callback;Landroid/os/Handler;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "unregisterCallback",
+                proto: "(Landroid/content/pm/LauncherApps$Callback;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getActivityList",
+                proto: "(Ljava/lang/String;Landroid/os/UserHandle;)Ljava/util/List;",
+                handler: launcher_apps_get_activity_list,
+            },
+            MethodSpec {
+                name: "hasShortcutHostPermission",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            // cite: frameworks-base LauncherApps.java#getShortcuts
+            MethodSpec {
+                name: "getShortcuts",
+                proto: "(Landroid/content/pm/LauncherApps$ShortcutQuery;Landroid/os/UserHandle;)Ljava/util/List;",
+                handler: query_empty_list,
+            },
+        ],
+    },
+    // cite: frameworks-base LauncherApps.java#ShortcutQuery
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/pm/LauncherApps$ShortcutQuery;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setQueryFlags",
+                proto: "(I)Landroid/content/pm/LauncherApps$ShortcutQuery;",
+                handler: return_self,
+            },
+        ],
+    },
+    // cite: frameworks-base PackageInstaller.java#PackageInstaller, SessionCallback, registerSessionCallback, getAllSessions
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/pm/PackageInstaller;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "registerSessionCallback",
+                proto: "(Landroid/content/pm/PackageInstaller$SessionCallback;Landroid/os/Handler;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "registerSessionCallback",
+                proto: "(Landroid/content/pm/PackageInstaller$SessionCallback;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "unregisterSessionCallback",
+                proto: "(Landroid/content/pm/PackageInstaller$SessionCallback;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "getAllSessions",
+                proto: "()Ljava/util/List;",
+                handler: query_empty_list,
+            },
+        ],
+    },
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/pm/PackageInstaller$SessionCallback;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "<init>",
+            proto: "()V",
+            handler: noop_void,
+        }],
+    },
+    // cite: frameworks-base LauncherActivityInfo.java#LauncherActivityInfo, getComponentName, getApplicationInfo, getLabel, getUser, getFirstInstallTime, getBadgedIcon, getIcon
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/pm/LauncherActivityInfo;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "getComponentName",
+                proto: "()Landroid/content/ComponentName;",
+                handler: launcher_activity_info_get_component_name,
+            },
+            MethodSpec {
+                name: "getApplicationInfo",
+                proto: "()Landroid/content/pm/ApplicationInfo;",
+                handler: launcher_activity_info_get_application_info,
+            },
+            MethodSpec {
+                name: "getLabel",
+                proto: "()Ljava/lang/CharSequence;",
+                handler: launcher_activity_info_get_label,
+            },
+            MethodSpec {
+                name: "getUser",
+                proto: "()Landroid/os/UserHandle;",
+                handler: launcher_activity_info_get_user,
+            },
+            MethodSpec {
+                name: "getFirstInstallTime",
+                proto: "()J",
+                handler: return_zero_long,
+            },
+            MethodSpec {
+                name: "getBadgedIcon",
+                proto: "(I)Landroid/graphics/drawable/Drawable;",
+                handler: launcher_activity_info_get_icon,
+            },
+            MethodSpec {
+                name: "getIcon",
+                proto: "(I)Landroid/graphics/drawable/Drawable;",
+                handler: launcher_activity_info_get_icon,
+            },
+        ],
+    },
+    // cite: frameworks-base LauncherApps.java#Callback
+    FrameworkClassSpec {
+        descriptor: "Landroid/content/pm/LauncherApps$Callback;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_STATIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "<init>",
+            proto: "()V",
+            handler: noop_void,
+        }],
     },
     FrameworkClassSpec {
         descriptor: "Landroid/content/pm/PackageManager$NameNotFoundException;",
@@ -317,4 +536,279 @@ fn get_application_label(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
 fn package_info_flags_of(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let flags = call.alloc_object("Landroid/content/pm/PackageManager$PackageInfoFlags;");
     Ok(Some(DexExecutionResult::Value(flags)))
+}
+
+fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn return_zero_long(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::Long(0))))
+}
+
+// cite: frameworks-base PackageManager.java#getInstalledPackages
+fn get_installed_packages(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let list = call.alloc_object("Ljava/util/ArrayList;");
+    let mut items = Vec::new();
+    if let Ok(prefix) = crate::prefix::WinedroidPrefix::default() {
+        if let Ok(installed) = crate::install::list_installed(&prefix) {
+            for pkg in installed {
+                let info = call.alloc_object("Landroid/content/pm/PackageInfo;");
+                call.write_field(
+                    &info,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/PackageInfo;".to_owned(),
+                        name: "packageName".to_owned(),
+                        type_descriptor: "Ljava/lang/String;".to_owned(),
+                    },
+                    DexValue::String(Rc::from(pkg.package_name.as_str())),
+                );
+                if let Some(ver) = &pkg.version_name {
+                    call.write_field(
+                        &info,
+                        &DexFieldId {
+                            class_descriptor: "Landroid/content/pm/PackageInfo;".to_owned(),
+                            name: "versionName".to_owned(),
+                            type_descriptor: "Ljava/lang/String;".to_owned(),
+                        },
+                        DexValue::String(Rc::from(ver.as_str())),
+                    );
+                }
+                let app_info = call.alloc_object("Landroid/content/pm/ApplicationInfo;");
+                call.write_field(
+                    &app_info,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/PackageItemInfo;".to_owned(),
+                        name: "packageName".to_owned(),
+                        type_descriptor: "Ljava/lang/String;".to_owned(),
+                    },
+                    DexValue::String(Rc::from(pkg.package_name.as_str())),
+                );
+                call.write_field(
+                    &info,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/PackageInfo;".to_owned(),
+                        name: "applicationInfo".to_owned(),
+                        type_descriptor: "Landroid/content/pm/ApplicationInfo;".to_owned(),
+                    },
+                    app_info,
+                );
+                items.push(info);
+            }
+        }
+    }
+    let list_key = call.value_identity_key(&list);
+    call.collections_mut().list_entries.insert(list_key, items);
+    Ok(Some(DexExecutionResult::Value(list)))
+}
+
+// cite: frameworks-base LauncherApps.java#getActivityList
+fn launcher_apps_get_activity_list(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let filter_pkg = match call.arg(1) {
+        Some(DexValue::String(s)) => Some(s.as_ref().to_owned()),
+        _ => None,
+    };
+    let user = call
+        .arg(2)
+        .cloned()
+        .unwrap_or_else(|| DexValue::Reference(Rc::from("Landroid/os/UserHandle;:0")));
+    let list = call.alloc_object("Ljava/util/ArrayList;");
+    let mut items = Vec::new();
+    if let Ok(prefix) = crate::prefix::WinedroidPrefix::default() {
+        if let Ok(installed) = crate::install::list_installed(&prefix) {
+            for pkg in installed {
+                if let Some(ref wanted) = filter_pkg {
+                    if &pkg.package_name != wanted {
+                        continue;
+                    }
+                }
+                if pkg.launch_activity.is_empty() {
+                    continue;
+                }
+                let entry = call.alloc_object("Landroid/content/pm/LauncherActivityInfo;");
+                let component = call.alloc_object("Landroid/content/ComponentName;");
+                call.write_field(
+                    &component,
+                    &crate::framework::android::content::intent::component_name_package_field(),
+                    DexValue::String(Rc::from(pkg.package_name.as_str())),
+                );
+                call.write_field(
+                    &component,
+                    &component_name_class_field(),
+                    DexValue::String(Rc::from(pkg.launch_activity.as_str())),
+                );
+                let app_info = call.alloc_object("Landroid/content/pm/ApplicationInfo;");
+                call.write_field(
+                    &app_info,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/PackageItemInfo;".to_owned(),
+                        name: "packageName".to_owned(),
+                        type_descriptor: "Ljava/lang/String;".to_owned(),
+                    },
+                    DexValue::String(Rc::from(pkg.package_name.as_str())),
+                );
+                let label = pkg
+                    .package_name
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(&pkg.package_name)
+                    .to_owned();
+                call.write_field(
+                    &entry,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                        name: "mComponentName".to_owned(),
+                        type_descriptor: "Landroid/content/ComponentName;".to_owned(),
+                    },
+                    component,
+                );
+                call.write_field(
+                    &entry,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                        name: "mApplicationInfo".to_owned(),
+                        type_descriptor: "Landroid/content/pm/ApplicationInfo;".to_owned(),
+                    },
+                    app_info,
+                );
+                call.write_field(
+                    &entry,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                        name: "mLabel".to_owned(),
+                        type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
+                    },
+                    DexValue::String(Rc::from(label)),
+                );
+                call.write_field(
+                    &entry,
+                    &DexFieldId {
+                        class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                        name: "mUser".to_owned(),
+                        type_descriptor: "Landroid/os/UserHandle;".to_owned(),
+                    },
+                    user.clone(),
+                );
+                items.push(entry);
+            }
+        }
+    }
+    let list_key = call.value_identity_key(&list);
+    call.collections_mut().list_entries.insert(list_key, items);
+    Ok(Some(DexExecutionResult::Value(list)))
+}
+
+// cite: frameworks-base LauncherActivityInfo.java#getComponentName
+fn launcher_activity_info_get_component_name(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let val = call
+        .read_field(
+            receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                name: "mComponentName".to_owned(),
+                type_descriptor: "Landroid/content/ComponentName;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(val)))
+}
+
+// cite: frameworks-base LauncherActivityInfo.java#getApplicationInfo
+fn launcher_activity_info_get_application_info(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let val = call
+        .read_field(
+            receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                name: "mApplicationInfo".to_owned(),
+                type_descriptor: "Landroid/content/pm/ApplicationInfo;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(val)))
+}
+
+// cite: frameworks-base LauncherActivityInfo.java#getLabel
+fn launcher_activity_info_get_label(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let val = call
+        .read_field(
+            receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                name: "mLabel".to_owned(),
+                type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(val)))
+}
+
+// cite: frameworks-base LauncherActivityInfo.java#getUser
+fn launcher_activity_info_get_user(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let val = call
+        .read_field(
+            receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/pm/LauncherActivityInfo;".to_owned(),
+                name: "mUser".to_owned(),
+                type_descriptor: "Landroid/os/UserHandle;".to_owned(),
+            },
+        )
+        .unwrap_or_else(|| DexValue::Reference(Rc::from("Landroid/os/UserHandle;:0")));
+    Ok(Some(DexExecutionResult::Value(val)))
+}
+
+// cite: frameworks-base LauncherActivityInfo.java#getBadgedIcon, getIcon
+fn launcher_activity_info_get_icon(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let drawable = call.alloc_object("Landroid/graphics/drawable/ColorDrawable;");
+    Ok(Some(DexExecutionResult::Value(drawable)))
+}
+
+// cite: frameworks-base PackageManager.java#getUserBadgedLabel
+fn get_user_badged_label(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(label) = call.arg(1) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(label.clone())))
+}
+
+// cite: frameworks-base PackageManager.java#getPackageInstaller
+fn get_package_installer(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let installer = call.alloc_object("Landroid/content/pm/PackageInstaller;");
+    Ok(Some(DexExecutionResult::Value(installer)))
+}
+
+fn return_self(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+}
+
+fn set_component_enabled_setting(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }

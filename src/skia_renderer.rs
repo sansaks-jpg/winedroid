@@ -1433,10 +1433,16 @@ fn draw_dialog_items(
     dialog: &ActivityDialogOverlay,
     theme_colors: SurfaceThemeColors,
 ) -> Result<()> {
+    let content = activity_dialog_content_rect(surface_width, surface_height, dialog);
     let frames = activity_dialog_item_frames(surface_width, surface_height, 0, dialog);
+    let single_message = frames.len() == 1 && !frames[0].item.selected;
 
     for (index, frame) in frames.iter().enumerate() {
-        draw_dialog_item(canvas, frame, theme_colors);
+        let mut draw_frame = frame.clone();
+        if single_message {
+            draw_frame.frame.height = content.height.max(draw_frame.frame.height);
+        }
+        draw_dialog_item(canvas, &draw_frame, theme_colors, single_message);
 
         if index + 1 < frames.len() {
             let rect = activity_rect_to_skia_rect(frame.frame);
@@ -1452,10 +1458,41 @@ fn draw_dialog_items(
     Ok(())
 }
 
+fn wrap_dialog_lines(text: &str, font: &Font, max_width: f32) -> Vec<String> {
+    if max_width <= 1.0 || font.measure_str(text, None).0 <= max_width {
+        return vec![text.to_owned()];
+    }
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{current} {word}")
+            };
+            if !current.is_empty() && font.measure_str(&candidate, None).0 > max_width {
+                lines.push(current);
+                current = word.to_owned();
+            } else {
+                current = candidate;
+            }
+        }
+        if !current.is_empty() || paragraph.is_empty() {
+            lines.push(current);
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
 fn draw_dialog_item(
     canvas: &skia_safe::Canvas,
     item_frame: &crate::ui::ActivityDialogItemFrame,
     theme_colors: SurfaceThemeColors,
+    multiline: bool,
 ) {
     let rect = activity_rect_to_skia_rect(item_frame.frame);
     let fill = fill_paint(dialog_fill_color(theme_colors));
@@ -1468,20 +1505,36 @@ fn draw_dialog_item(
     } else {
         dialog_disabled_text_color(theme_colors)
     });
-    let baseline = rect.top() + (ACTIVITY_DIALOG_ITEM_HEIGHT as f32 / 2.0) + 5.0;
 
     canvas.save();
+    let right_pad = if item_frame.item.selected { 40.0 } else { 14.0 };
     canvas.clip_rect(
-        Rect::new(rect.left(), rect.top(), rect.right() - 40.0, rect.bottom()),
+        Rect::new(
+            rect.left(),
+            rect.top(),
+            rect.right() - right_pad,
+            rect.bottom(),
+        ),
         None,
         Some(false),
     );
-    canvas.draw_str(
-        &text,
-        Point::new(rect.left() + 14.0, baseline),
-        &font,
-        &paint,
-    );
+    if multiline {
+        let max_width = (rect.width() - 14.0 - right_pad).max(40.0);
+        let lines = wrap_dialog_lines(&text, &font, max_width);
+        let mut baseline = rect.top() + 20.0;
+        for line in &lines {
+            canvas.draw_str(line, Point::new(rect.left() + 14.0, baseline), &font, &paint);
+            baseline += 20.0;
+        }
+    } else {
+        let baseline = rect.top() + (ACTIVITY_DIALOG_ITEM_HEIGHT as f32 / 2.0) + 5.0;
+        canvas.draw_str(
+            &text,
+            Point::new(rect.left() + 14.0, baseline),
+            &font,
+            &paint,
+        );
+    }
     canvas.restore();
 
     if item_frame.item.selected {
@@ -1974,7 +2027,7 @@ fn draw_runtime_canvas_op(canvas: &skia_safe::Canvas, op: &ActivityRuntimeCanvas
                 blend_mode: *blend_mode,
                 color_filter: *color_filter,
                 alpha_mask: *alpha_mask,
-                encoded_image: encoded_image.as_deref(),
+                encoded_image: encoded_image.as_deref().map(|v| v.as_slice()),
                 ops,
             },
         ),
@@ -2333,17 +2386,23 @@ fn draw_runtime_canvas_bitmap(canvas: &skia_safe::Canvas, bitmap: RuntimeCanvasB
     }
 
     let destination = Rect::new(bitmap.left, bitmap.top, bitmap.right, bitmap.bottom);
-    let layer_paint = runtime_canvas_bitmap_layer_paint(&bitmap);
     let save_count = canvas.save();
     canvas.clip_rect(destination, None, Some(false));
-    // cite: frameworks-base Canvas.java#Canvas
-    canvas.save_layer(
-        &canvas::SaveLayerRec::default()
-            .bounds(&destination)
-            .paint(&layer_paint),
-    );
+    let needs_layer = (bitmap.color >> 24) < 0xff
+        || !matches!(bitmap.blend_mode, crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver)
+        || bitmap.color_filter.is_some()
+        || bitmap.alpha_mask;
+    if needs_layer {
+        let layer_paint = runtime_canvas_bitmap_layer_paint(&bitmap);
+        // cite: frameworks-base Canvas.java#Canvas
+        canvas.save_layer(
+            &canvas::SaveLayerRec::default()
+                .bounds(&destination)
+                .paint(&layer_paint),
+        );
+    }
     if let Some(encoded_image) = bitmap.encoded_image {
-        if let Some(image) = Image::from_encoded(Data::new_copy(encoded_image)) {
+        if let Some(image) = cached_decoded_skia_image(encoded_image) {
             draw_runtime_canvas_encoded_bitmap(canvas, &bitmap, image, destination);
         }
     }
@@ -2355,6 +2414,30 @@ fn draw_runtime_canvas_bitmap(canvas: &skia_safe::Canvas, bitmap: RuntimeCanvasB
     canvas.translate((-bitmap.source_left, -bitmap.source_top));
     draw_runtime_canvas_ops(canvas, bitmap.ops);
     canvas.restore_to_count(save_count);
+}
+
+fn cached_decoded_skia_image(encoded_image: &[u8]) -> Option<Image> {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static IMAGE_CACHE: RefCell<crate::fxhash::FxHashMap<(usize, usize), Image>> =
+            RefCell::new(crate::fxhash::FxHashMap::default());
+    }
+
+    let key = (encoded_image.as_ptr() as usize, encoded_image.len());
+
+    IMAGE_CACHE.with(|cache| {
+        if let Some(img) = cache.borrow().get(&key) {
+            return Some(img.clone());
+        }
+        let img = Image::from_encoded(Data::new_copy(encoded_image))?;
+        let mut map = cache.borrow_mut();
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(key, img.clone());
+        Some(img)
+    })
 }
 
 fn draw_runtime_canvas_encoded_bitmap(
@@ -3097,7 +3180,7 @@ fn draw_missing_framework_drawable_image(
     canvas.restore_to_count(save_count);
 }
 
-fn draw_android_vector_drawable(
+pub(crate) fn draw_android_vector_drawable(
     canvas: &skia_safe::Canvas,
     frame: &Rect,
     vector: &ResolvedVectorDrawable,
@@ -3148,7 +3231,7 @@ fn draw_android_vector_path(
     Ok(())
 }
 
-fn draw_android_shape_drawable(
+pub(crate) fn draw_android_shape_drawable(
     canvas: &skia_safe::Canvas,
     frame: &Rect,
     shape: &ResolvedShapeDrawable,
@@ -3576,7 +3659,7 @@ mod tests {
             blend_mode: crate::ui::ActivityRuntimeCanvasBlendMode::SrcOver,
             color_filter: None,
             alpha_mask: false,
-            encoded_image: Some(encoded),
+            encoded_image: Some(std::sync::Arc::new(encoded)),
             ops: Vec::new(),
         };
 

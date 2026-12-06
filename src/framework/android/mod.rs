@@ -1,5 +1,6 @@
 pub(crate) mod animation;
 pub(crate) mod app;
+pub(crate) mod appwidget;
 pub(crate) mod content;
 pub(crate) mod database;
 pub(crate) mod gesture;
@@ -30,6 +31,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     app::dialog::CLASSES,
     app::fragment::CLASSES,
     app::system_services::CLASSES,
+    appwidget::CLASSES,
     content::clipboard::CLASSES,
     content::content_provider::CLASSES,
     content::content_resolver::CLASSES,
@@ -99,6 +101,7 @@ pub(crate) const ALL_CLASS_GROUPS: &[&'static [FrameworkClassSpec]] = &[
     text::spannable_string::CLASSES,
     text::text_paint::CLASSES,
     text::html::CLASSES,
+    text::input_filter::CLASSES,
     text::text_utils::CLASSES,
     text::text_watcher::CLASSES,
     text::text_direction::CLASSES,

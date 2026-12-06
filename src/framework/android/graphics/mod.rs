@@ -15,6 +15,7 @@ pub(crate) mod paint;
 pub(crate) mod path;
 pub(crate) mod path_measure;
 pub(crate) mod point;
+pub(crate) mod raster;
 pub(crate) mod rect;
 pub(crate) mod rectf;
 pub(crate) mod region;

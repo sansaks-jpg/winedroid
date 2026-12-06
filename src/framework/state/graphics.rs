@@ -4,12 +4,25 @@ use crate::dex_interpreter::DexValue;
 
 use super::ObjectMap;
 
+#[derive(Clone)]
+pub(crate) struct SurfacePostedFrame {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: std::sync::Arc<[u8]>,
+}
+
 pub(crate) struct GraphicsState {
     pub(crate) matrix_values: ObjectMap<AndroidMatrixState>,
     pub(crate) path_ops: ObjectMap<Vec<PathOp>>,
-    pub(crate) bitmap_encoded_images: HashMap<String, Vec<u8>>,
+    pub(crate) bitmap_encoded_images: HashMap<String, std::sync::Arc<Vec<u8>>>,
     pub(crate) bitmap_pixels: HashMap<String, DecodedBitmapPixels>,
+    pub(crate) bitmap_raster_surfaces: crate::fxhash::FxHashMap<String, skia_safe::Surface>,
+    pub(crate) bitmap_raster_images: crate::fxhash::FxHashMap<String, skia_safe::Image>,
     pub(crate) bitmap_canvas_owners: crate::fxhash::FxHashMap<String, String>,
+    pub(crate) surface_canvas_holders: crate::fxhash::FxHashMap<String, String>,
+    pub(crate) surface_holder_surfaces: crate::fxhash::FxHashMap<String, skia_safe::Surface>,
+    pub(crate) surface_holder_posted_frames: crate::fxhash::FxHashMap<String, SurfacePostedFrame>,
+    pub(crate) typeface_assets: crate::fxhash::FxHashMap<String, skia_safe::Typeface>,
     pub(crate) canvas_draw_ops: ObjectMap<Vec<CanvasDrawOp>>,
     pub(crate) active_canvas_key: Option<String>,
     pub(crate) render_node_draw_ops: ObjectMap<Vec<CanvasDrawOp>>,
@@ -20,6 +33,7 @@ pub(crate) struct GraphicsState {
     pub(crate) root_render_nodes: HashMap<String, DexValue>,
     pub(crate) root_render_node_generations: HashMap<String, u64>,
     pub(crate) runtime_canvas_frames: Vec<RuntimeCanvasFrame>,
+    pub(crate) pending_surface_callbacks: Vec<(DexValue, DexValue)>,
 }
 
 impl GraphicsState {
@@ -29,7 +43,13 @@ impl GraphicsState {
             path_ops: ObjectMap::default(),
             bitmap_encoded_images: HashMap::new(),
             bitmap_pixels: HashMap::new(),
+            bitmap_raster_surfaces: crate::fxhash::FxHashMap::default(),
+            bitmap_raster_images: crate::fxhash::FxHashMap::default(),
             bitmap_canvas_owners: crate::fxhash::FxHashMap::default(),
+            surface_canvas_holders: crate::fxhash::FxHashMap::default(),
+            surface_holder_surfaces: crate::fxhash::FxHashMap::default(),
+            surface_holder_posted_frames: crate::fxhash::FxHashMap::default(),
+            typeface_assets: crate::fxhash::FxHashMap::default(),
             canvas_draw_ops: ObjectMap::default(),
             active_canvas_key: None,
             render_node_draw_ops: ObjectMap::default(),
@@ -40,6 +60,7 @@ impl GraphicsState {
             root_render_nodes: HashMap::new(),
             root_render_node_generations: HashMap::new(),
             runtime_canvas_frames: Vec::new(),
+            pending_surface_callbacks: Vec::new(),
         }
     }
 }

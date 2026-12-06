@@ -130,11 +130,48 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Landroid/os/Bundle;",
                 handler: return_null,
             },
-            // cite: frameworks-base Intent.java#setPackage
+            // cite: frameworks-base Intent.java#setPackage, getPackage
             MethodSpec {
                 name: "setPackage",
                 proto: "(Ljava/lang/String;)Landroid/content/Intent;",
+                handler: intent_set_package,
+            },
+            MethodSpec {
+                name: "getPackage",
+                proto: "()Ljava/lang/String;",
+                handler: intent_get_package,
+            },
+            // cite: frameworks-base Intent.java#addCategory, setComponent, setFlags, putExtra
+            MethodSpec {
+                name: "addCategory",
+                proto: "(Ljava/lang/String;)Landroid/content/Intent;",
                 handler: return_self,
+            },
+            MethodSpec {
+                name: "setComponent",
+                proto: "(Landroid/content/ComponentName;)Landroid/content/Intent;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "setFlags",
+                proto: "(I)Landroid/content/Intent;",
+                handler: return_self,
+            },
+            MethodSpec {
+                name: "putExtra",
+                proto: "(Ljava/lang/String;J)Landroid/content/Intent;",
+                handler: return_self,
+            },
+            // cite: frameworks-base Intent.java#parseUri, toString
+            MethodSpec {
+                name: "parseUri",
+                proto: "(Ljava/lang/String;I)Landroid/content/Intent;",
+                handler: intent_parse_uri,
+            },
+            MethodSpec {
+                name: "toString",
+                proto: "()Ljava/lang/String;",
+                handler: intent_to_string,
             },
         ],
     },
@@ -164,6 +201,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "addAction",
                 proto: "(Ljava/lang/String;)V",
                 handler: filter_add_action,
+            },
+            // cite: frameworks-base IntentFilter.java#addDataScheme, addDataSchemeSpecificPart
+            MethodSpec {
+                name: "addDataScheme",
+                proto: "(Ljava/lang/String;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "addDataSchemeSpecificPart",
+                proto: "(Ljava/lang/String;I)V",
+                handler: noop_void,
             },
             // cite: frameworks-base IntentFilter.java#countActions
             MethodSpec {
@@ -232,6 +280,23 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "getClassName",
                 proto: "()Ljava/lang/String;",
                 handler: component_name_get_class,
+            },
+            // cite: frameworks-base ComponentName.java#unflattenFromString
+            MethodSpec {
+                name: "unflattenFromString",
+                proto: "(Ljava/lang/String;)Landroid/content/ComponentName;",
+                handler: component_name_unflatten_from_string,
+            },
+            // cite: frameworks-base ComponentName.java#flattenToString, compareTo
+            MethodSpec {
+                name: "flattenToString",
+                proto: "()Ljava/lang/String;",
+                handler: component_name_flatten_to_string,
+            },
+            MethodSpec {
+                name: "compareTo",
+                proto: "(Landroid/content/ComponentName;)I",
+                handler: component_name_compare_to,
             },
         ],
     },
@@ -544,4 +609,128 @@ fn filter_count_actions(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecut
         .vm()
         .intent_filter_action_count(invocation)
         .map(DexExecutionResult::Int))
+}
+
+// cite: frameworks-base ComponentName.java#unflattenFromString
+fn component_name_unflatten_from_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([DexValue::String(raw)]) = call.args() else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    let Some(sep) = raw.find('/') else {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    };
+    if sep == 0 || sep + 1 >= raw.len() {
+        return Ok(Some(DexExecutionResult::Value(DexValue::Null)));
+    }
+    let pkg = raw[..sep].to_owned();
+    let mut cls = raw[sep + 1..].to_owned();
+    if cls.starts_with('.') {
+        cls = format!("{pkg}{cls}");
+    }
+    let component = call.alloc_object("Landroid/content/ComponentName;");
+    if !call.write_field(&component, &component_name_package_field(), DexValue::String(pkg.into()))
+        || !call.write_field(&component, &component_name_class_field(), DexValue::String(cls.into()))
+    {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(component)))
+}
+
+// cite: frameworks-base Intent.java#setPackage
+fn intent_set_package(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, package_name]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, package_name) = (receiver.clone(), package_name.clone());
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/content/Intent;".to_owned(),
+            name: "mPackage".to_owned(),
+            type_descriptor: "Ljava/lang/String;".to_owned(),
+        },
+        package_name,
+    );
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base Intent.java#getPackage
+fn intent_get_package(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let value = call
+        .read_field(
+            receiver,
+            &DexFieldId {
+                class_descriptor: "Landroid/content/Intent;".to_owned(),
+                name: "mPackage".to_owned(),
+                type_descriptor: "Ljava/lang/String;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
+}
+
+// cite: frameworks-base ComponentName.java#flattenToString
+fn component_name_flatten_to_string(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let pkg = call
+        .read_field(receiver, &component_name_package_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let cls = call
+        .read_field(receiver, &component_name_class_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        format!("{pkg}/{cls}").into(),
+    ))))
+}
+
+// cite: frameworks-base ComponentName.java#compareTo
+fn component_name_compare_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([a, b]) = call.args() else {
+        return Ok(None);
+    };
+    let pkg_a = call
+        .read_field(a, &component_name_package_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let pkg_b = call
+        .read_field(b, &component_name_package_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let cmp = pkg_a.cmp(&pkg_b);
+    if cmp != std::cmp::Ordering::Equal {
+        return Ok(Some(DexExecutionResult::Int(cmp as i32)));
+    }
+    let cls_a = call
+        .read_field(a, &component_name_class_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let cls_b = call
+        .read_field(b, &component_name_class_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    Ok(Some(DexExecutionResult::Int(cls_a.cmp(&cls_b) as i32)))
+}
+
+// cite: frameworks-base Intent.java#parseUri
+fn intent_parse_uri(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let intent = call.alloc_object("Landroid/content/Intent;");
+    Ok(Some(DexExecutionResult::Value(intent)))
+}
+
+// cite: frameworks-base Intent.java#toString
+fn intent_to_string(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        "Intent { }".into(),
+    ))))
 }

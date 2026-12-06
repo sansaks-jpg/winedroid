@@ -79,6 +79,10 @@ pub fn summarize_activity_layouts(
         if adapter_item_layout_ids.contains(&layout_id) || spliced_layout_ids.contains(&layout_id) {
             continue;
         }
+        // cite: frameworks-base PhoneWindow.java#setContentView
+        if !content_layout_ids.is_empty() && !content_layout_ids.contains(&layout_id) {
+            continue;
+        }
         let resource = {
             let _span = trace::stat_span("perf", "layout resolve layout resource");
             resolve_layout_resource_from_table(&table, layout_id, theme.config)?
@@ -602,6 +606,10 @@ fn activity_window_background_color_inner(
             primitive,
             0,
         ) {
+            if (color >> 24) == 0 {
+                // cite: frameworks-base WallpaperService.java#Engine
+                return Some(0xff1c_2533);
+            }
             return Some(color);
         }
     }
@@ -1318,6 +1326,10 @@ fn resolve_layout_color_resource_primitive(
     let mut visited = BTreeSet::new();
 
     loop {
+        if current_id == 0 {
+            // cite: frameworks-base TypedArray.java#getColor
+            return Ok(resource_table::ResourcePrimitive::Color(0));
+        }
         if !visited.insert(current_id) {
             return Err(WinedroidError::new(format!(
                 "layout color resource reference cycle reached 0x{current_id:08x} from 0x{resource_id:08x}"

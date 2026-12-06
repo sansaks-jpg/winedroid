@@ -102,6 +102,7 @@ impl dyn FrameworkVm + '_ {
             action_bar_overflow_open: app_state.action_bar_overflow_open,
             action_bar_present: app_state.action_bar_present,
             action_bar_home_as_up: app_state.action_bar_home_as_up,
+            window_no_title: app_state.window_no_title,
             options_menu: options_menu_snapshot(&app_state.options_menu),
         }
     }
@@ -571,6 +572,7 @@ impl dyn FrameworkVm + '_ {
                 action_bar_nav_click: app.action_bar_nav_click.take(),
                 action_bar_present: std::mem::take(&mut app.action_bar_present),
                 action_bar_home_as_up: std::mem::take(&mut app.action_bar_home_as_up),
+                window_no_title: std::mem::take(&mut app.window_no_title),
                 options_menu: std::mem::take(&mut app.options_menu),
                 inflated_preferences: std::mem::take(&mut app.inflated_preferences),
             };
@@ -962,6 +964,8 @@ impl dyn FrameworkVm + '_ {
             adapter_item_clicks_snapshot,
             content_view_children_snapshot,
         });
+        drop(app);
+        self.set_min_recyclable_object_id(object_start);
     }
 
     pub(crate) fn start_activity_for_result(
@@ -1119,6 +1123,12 @@ impl dyn FrameworkVm + '_ {
                 .activity_stack
                 .pop()
                 .expect("active Activity was checked before pop");
+            let next_min_id = app
+                .activity_stack
+                .last()
+                .map(|activity| activity.object_start)
+                .unwrap_or(0);
+            self.set_min_recyclable_object_id(next_min_id);
             let pending_result = finished
                 .result_target
                 .clone()
@@ -1184,6 +1194,7 @@ impl dyn FrameworkVm + '_ {
                 app.action_bar_nav_click = chrome.action_bar_nav_click;
                 app.action_bar_present = chrome.action_bar_present;
                 app.action_bar_home_as_up = chrome.action_bar_home_as_up;
+                app.window_no_title = chrome.window_no_title;
                 app.options_menu = chrome.options_menu;
                 app.inflated_preferences = chrome.inflated_preferences;
             } else {
@@ -1192,6 +1203,7 @@ impl dyn FrameworkVm + '_ {
                 app.action_bar_nav_click = None;
                 app.action_bar_present = false;
                 app.action_bar_home_as_up = false;
+                app.window_no_title = false;
                 app.options_menu.clear();
             }
 
@@ -1697,6 +1709,21 @@ impl dyn FrameworkVm + '_ {
             .active_activity_receiver()
             .map(|receiver| map_identity_key(&receiver));
         let display_size = self.display_size();
+        let measured_size = overlay.as_ref().map(|ov| {
+            let dw = display_size.width();
+            let dh = display_size.height();
+            let w = dw.saturating_sub(48).min(360);
+            let item_h = (ov.items.len() as u32).saturating_mul(44).max(80).min(420);
+            let title_h = if ov.title.is_some() { 56 } else { 24 };
+            let btn_h = if ov.buttons.is_empty() { 24 } else { 64 };
+            let h = item_h
+                .saturating_add(title_h)
+                .saturating_add(btn_h)
+                .saturating_add(24)
+                .max(160)
+                .min(dh.saturating_sub(144).max(160));
+            (w, h)
+        });
         {
             let mut window_state = self.framework().window.borrow_mut();
             window_state.set_display_size(display_size.width(), display_size.height());
@@ -1707,7 +1734,7 @@ impl dyn FrameworkVm + '_ {
                 owner_activity_key,
                 kind: WindowKind::Dialog,
                 layout_params: params,
-                measured_size: None,
+                measured_size,
                 root_view: content_view,
                 root_view_key,
                 root_class_descriptor,
@@ -3371,6 +3398,20 @@ fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCan
 
     let graphics = runtime.framework().graphics.borrow();
     for frame in &graphics.runtime_canvas_frames {
+        let ops = if let Some(posted) = graphics.surface_holder_posted_frames.get(&frame.root_view_key)
+        {
+            vec![DexRuntimeCanvasOp::RgbaImage {
+                left: 0.0,
+                top: 0.0,
+                right: frame.width as f32,
+                bottom: frame.height as f32,
+                width: posted.width,
+                height: posted.height,
+                rgba: std::sync::Arc::clone(&posted.rgba),
+            }]
+        } else {
+            runtime_canvas_ops_snapshot(runtime, &graphics, &frame.canvas_key)
+        };
         frames.push(DexRuntimeCanvasFrame {
             root_view_key: frame.root_view_key.clone(),
             class_descriptor: frame.class_descriptor.clone(),
@@ -3378,7 +3419,7 @@ fn runtime_canvas_frame_snapshot(runtime: &dyn FrameworkVm) -> Vec<DexRuntimeCan
             y: frame.y,
             width: frame.width,
             height: frame.height,
-            ops: runtime_canvas_ops_snapshot(runtime, &graphics, &frame.canvas_key),
+            ops,
         });
     }
     frames
@@ -4042,6 +4083,7 @@ fn view_field_snapshot(
 ) -> ViewFieldSnapshot {
     let text_field = text_view_text_field().display_signature();
     let visibility_field = view_visibility_field().display_signature();
+    let alpha_field = view_float_field("alpha").display_signature();
     let enabled_field = view_enabled_field().display_signature();
     let drawable_field = image_view_drawable_field().display_signature();
     let start_field = text_view_selection_start_field().display_signature();
@@ -4094,6 +4136,25 @@ fn view_field_snapshot(
                 Some((existing, _)) if *existing > priority => {}
                 _ => {
                     visibilities.insert(view_id, (priority, visibility));
+                }
+            }
+        }
+
+        // cite: frameworks-base View.java#setAlpha
+        if let Some(alpha_val) = field(1, &alpha_field) {
+            let alpha = match alpha_val {
+                DexValue::Float(v) => Some(v),
+                DexValue::Int(bits) => Some(f32::from_bits(bits as u32)),
+                _ => None,
+            };
+            if let Some(v) = alpha {
+                if v <= 0.0 {
+                    match visibilities.get(&view_id) {
+                        Some((existing, _)) if *existing > priority => {}
+                        _ => {
+                            visibilities.insert(view_id, (priority, 4));
+                        }
+                    }
                 }
             }
         }

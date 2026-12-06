@@ -219,6 +219,22 @@ impl<V> ObjectMap<V> {
             .iter()
             .map(|(key, value)| (key.as_str(), value))
     }
+
+    pub(crate) fn iter_id(&self) -> impl Iterator<Item = (u64, &V)> {
+        self.by_id.iter().map(|(&id, value)| (id, value))
+    }
+
+    pub(crate) fn iter_other_values(&self) -> impl Iterator<Item = &V> {
+        self.by_other.values()
+    }
+
+    pub(crate) fn retain_ids(&mut self, mut keep: impl FnMut(u64) -> bool) {
+        self.by_id.retain(|&id, _| keep(id));
+        if self.by_id.capacity() > 1024 && self.by_id.capacity() > self.by_id.len().saturating_mul(4)
+        {
+            self.by_id.shrink_to(self.by_id.len().saturating_mul(2));
+        }
+    }
 }
 
 impl<V> std::ops::Index<&str> for ObjectMap<V> {

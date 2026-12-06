@@ -90,7 +90,7 @@ fn init_wgpu_device() -> Option<Arc<WgpuDevice>> {
             label: Some("winedroid-gles"),
             required_features: wgpu::Features::empty(),
             required_limits: limits,
-            memory_hints: wgpu::MemoryHints::Performance,
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
         },
         None,
     ))

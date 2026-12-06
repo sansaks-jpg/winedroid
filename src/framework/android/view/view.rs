@@ -316,6 +316,58 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/drawable/Drawable;)V",
                 handler: unschedule_drawable,
             },
+            // cite: frameworks-base View.java#setHapticFeedbackEnabled
+            MethodSpec {
+                name: "setHapticFeedbackEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            // cite: frameworks-base View.java#setSoundEffectsEnabled, addOnLayoutChangeListener, bringToFront, setLayerType, setScaleX, setScaleY, setTranslationX, setTranslationY, awakenScrollBars
+            MethodSpec {
+                name: "setSoundEffectsEnabled",
+                proto: "(Z)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "addOnLayoutChangeListener",
+                proto: "(Landroid/view/View$OnLayoutChangeListener;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "bringToFront",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setLayerType",
+                proto: "(ILandroid/graphics/Paint;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setScaleX",
+                proto: "(F)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setScaleY",
+                proto: "(F)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setTranslationX",
+                proto: "(F)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "setTranslationY",
+                proto: "(F)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "awakenScrollBars",
+                proto: "(I)Z",
+                handler: return_zero,
+            },
             // cite: frameworks-base View.java#getResources
             MethodSpec {
                 name: "getResources",
@@ -1125,6 +1177,23 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)Z",
                 handler: return_zero,
             },
+            // cite: frameworks-base View.java#hasTransientState, offsetTopAndBottom
+            MethodSpec {
+                name: "hasTransientState",
+                proto: "()Z",
+                handler: return_zero,
+            },
+            MethodSpec {
+                name: "offsetTopAndBottom",
+                proto: "(I)V",
+                handler: noop_void,
+            },
+            // cite: frameworks-base View.java#animate
+            MethodSpec {
+                name: "animate",
+                proto: "()Landroid/view/ViewPropertyAnimator;",
+                handler: view_animate,
+            },
             MethodSpec {
                 name: "saveAttributeDataForStyleable",
                 proto: "(Landroid/content/Context;[ILandroid/util/AttributeSet;Landroid/content/res/TypedArray;II)V",
@@ -1435,6 +1504,133 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[],
+    },
+    // cite: frameworks-base ViewPropertyAnimator.java#ViewPropertyAnimator, alpha, translationX, translationY, scaleX, scaleY, setDuration, setStartDelay, setInterpolator, setListener, withStartAction, withEndAction, withLayer, start, cancel
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/ViewPropertyAnimator;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "alpha",
+                proto: "(F)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_alpha,
+            },
+            MethodSpec {
+                name: "translationX",
+                proto: "(F)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "translationY",
+                proto: "(F)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "scaleX",
+                proto: "(F)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "scaleY",
+                proto: "(F)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "setDuration",
+                proto: "(J)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "setStartDelay",
+                proto: "(J)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "setInterpolator",
+                proto: "(Landroid/animation/TimeInterpolator;)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "setListener",
+                proto: "(Landroid/animation/Animator$AnimatorListener;)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "withStartAction",
+                proto: "(Ljava/lang/Runnable;)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_with_start_action,
+            },
+            MethodSpec {
+                name: "withEndAction",
+                proto: "(Ljava/lang/Runnable;)Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_with_end_action,
+            },
+            MethodSpec {
+                name: "withLayer",
+                proto: "()Landroid/view/ViewPropertyAnimator;",
+                handler: vpa_return_self,
+            },
+            MethodSpec {
+                name: "start",
+                proto: "()V",
+                handler: vpa_start,
+            },
+            MethodSpec {
+                name: "cancel",
+                proto: "()V",
+                handler: noop_void,
+            },
+        ],
+    },
+    // cite: frameworks-base TouchDelegate.java#TouchDelegate
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/TouchDelegate;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[MethodSpec {
+            name: "<init>",
+            proto: "(Landroid/graphics/Rect;Landroid/view/View;)V",
+            handler: noop_void,
+        }],
+    },
+    // cite: frameworks-base Property.java#Property, set, get
+    FrameworkClassSpec {
+        descriptor: "Landroid/util/Property;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "(Ljava/lang/Class;Ljava/lang/String;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "set",
+                proto: "(Ljava/lang/Object;Ljava/lang/Object;)V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "get",
+                proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+                handler: return_null,
+            },
+        ],
     },
 ];
 
@@ -3517,4 +3713,137 @@ fn measure_spec_part(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         _ => return Ok(None),
     };
     Ok(Some(DexExecutionResult::Int(value)))
+}
+
+// cite: frameworks-base View.java#animate
+fn view_animate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let vpa = call.alloc_object("Landroid/view/ViewPropertyAnimator;");
+    if let Some(view) = call.arg(0) {
+        let view = view.clone();
+        call.write_field(
+            &vpa,
+            &DexFieldId {
+                class_descriptor: "Landroid/view/ViewPropertyAnimator;".to_owned(),
+                type_descriptor: "Landroid/view/View;".to_owned(),
+                name: "mView".to_owned(),
+            },
+            view,
+        );
+    }
+    Ok(Some(DexExecutionResult::Value(vpa)))
+}
+
+fn vpa_return_self(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(receiver.clone())))
+}
+
+// cite: frameworks-base ViewPropertyAnimator.java#withStartAction
+fn vpa_with_start_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, runnable]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, runnable) = (receiver.clone(), runnable.clone());
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewPropertyAnimator;".to_owned(),
+            type_descriptor: "Ljava/lang/Runnable;".to_owned(),
+            name: "mStartAction".to_owned(),
+        },
+        runnable,
+    );
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base ViewPropertyAnimator.java#withEndAction
+fn vpa_with_end_action(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, runnable]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, runnable) = (receiver.clone(), runnable.clone());
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewPropertyAnimator;".to_owned(),
+            type_descriptor: "Ljava/lang/Runnable;".to_owned(),
+            name: "mEndAction".to_owned(),
+        },
+        runnable,
+    );
+    Ok(Some(DexExecutionResult::Value(receiver)))
+}
+
+// cite: frameworks-base ViewPropertyAnimator.java#start
+fn vpa_start(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    for field_name in ["mStartAction", "mEndAction"] {
+        let field = DexFieldId {
+            class_descriptor: "Landroid/view/ViewPropertyAnimator;".to_owned(),
+            type_descriptor: "Ljava/lang/Runnable;".to_owned(),
+            name: field_name.to_owned(),
+        };
+        if let Some(runnable) = call.read_field(&receiver, &field) {
+            if call.value_is_object_like(&runnable) {
+                call.write_field(&receiver, &field, DexValue::Null);
+                if let Some(cls) = call.value_class_descriptor(&runnable).map(str::to_owned) {
+                    let method = crate::dex::DexMethodId {
+                        class_descriptor: cls.clone(),
+                        name: "run".to_owned(),
+                        proto: crate::dex::DexProto { shorty: "V".to_owned(), parameters: Vec::new(), return_type: "V".to_owned() },
+                    };
+                    if let Ok(Some(resolved)) =
+                        call.vm().resolve_exact_method_in_class_hierarchy(&cls, &method)
+                    {
+                        let _ = call.vm().execute_method(
+                            None,
+                            &resolved,
+                            Some(&[runnable]),
+                            call.depth() + 1,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base ViewPropertyAnimator.java#alpha
+fn vpa_alpha(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, alpha_val]) = call.args() else {
+        return Ok(None);
+    };
+    let receiver = receiver.clone();
+    let alpha_f = match alpha_val {
+        DexValue::Float(v) => *v,
+        DexValue::Int(bits) => f32::from_bits(*bits as u32),
+        _ => 1.0,
+    };
+    if let Some(view) = call.read_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewPropertyAnimator;".to_owned(),
+            type_descriptor: "Landroid/view/View;".to_owned(),
+            name: "mView".to_owned(),
+        },
+    ) {
+        if call.value_is_object_like(&view) {
+            call.write_field(
+                &view,
+                &DexFieldId {
+                    class_descriptor: "Landroid/view/View;".to_owned(),
+                    type_descriptor: "F".to_owned(),
+                    name: "alpha".to_owned(),
+                },
+                DexValue::Float(alpha_f),
+            );
+        }
+    }
+    Ok(Some(DexExecutionResult::Value(receiver)))
 }

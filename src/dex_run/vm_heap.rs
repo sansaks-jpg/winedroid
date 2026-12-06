@@ -732,6 +732,34 @@ impl RuntimeArray {
         }
     }
 
+    pub(in crate::dex_run) fn visit_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        if let Self::Object {
+            tags, words, boxed, ..
+        } = self
+        {
+            for i in 0..tags.len() {
+                match tags[i] {
+                    FIELD_TAG_OBJECT | FIELD_TAG_BOXED_OBJECT => visit_obj(words[i]),
+                    FIELD_TAG_REFERENCE => {
+                        if let Some(s) = crate::dex_interpreter::lookup_interned_str_ref(words[i]) {
+                            visit_ref(s);
+                        }
+                    }
+                    FIELD_TAG_BOXED_REFERENCE => {
+                        if let Some(Some(s)) = boxed.get(i) {
+                            visit_ref(s);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     pub(in crate::dex_run) fn header(&mut self) -> JitArrayHeader {
         match self {
             Self::Int(v) => JitArrayHeader {
@@ -758,7 +786,7 @@ impl RuntimeArray {
 
 #[derive(Debug)]
 pub(crate) struct ArrayStore {
-    objects: Vec<Option<RuntimeArray>>,
+    objects: Vec<Option<Box<RuntimeArray>>>,
     headers: Vec<JitArrayHeader>,
     references: crate::fxhash::FxHashMap<String, RuntimeArray>,
     object_class_view: *const ObjectClassView,
@@ -813,7 +841,7 @@ impl ArrayStore {
             grew = true;
         }
         self.headers[index] = array.header();
-        self.objects[index] = Some(array);
+        self.objects[index] = Some(Box::new(array));
         #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         if grew {
             self.sync_jit_heap_view();
@@ -847,13 +875,43 @@ impl ArrayStore {
     #[inline]
     pub(in crate::dex_run) fn get_by_id(&self, id: u64) -> Option<&RuntimeArray> {
         let index = usize::try_from(id).ok()?;
-        self.objects.get(index)?.as_ref()
+        self.objects.get(index)?.as_deref()
+    }
+
+    pub(in crate::dex_run) fn visit_reference_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        for arr in self.references.values() {
+            arr.visit_gc_refs(visit_obj, visit_ref);
+        }
+    }
+
+    pub(in crate::dex_run) fn visit_object_array_gc_refs(
+        &self,
+        id: u64,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        if let Some(arr) = self.get_by_id(id) {
+            arr.visit_gc_refs(visit_obj, visit_ref);
+        }
+    }
+
+    pub(in crate::dex_run) fn sweep_unmarked(&mut self, marked: &[bool]) {
+        for id in 1..self.objects.len() {
+            if !marked.get(id).copied().unwrap_or(false) && self.objects[id].is_some() {
+                self.objects[id] = None;
+                self.headers[id] = JitArrayHeader::default();
+            }
+        }
     }
 
     #[inline]
     pub(in crate::dex_run) fn get_by_id_mut(&mut self, id: u64) -> Option<&mut RuntimeArray> {
         let index = usize::try_from(id).ok()?;
-        self.objects.get_mut(index)?.as_mut()
+        self.objects.get_mut(index)?.as_deref_mut()
     }
 
     #[inline]
@@ -894,7 +952,7 @@ impl ArrayStore {
         mut matches: impl FnMut(&str) -> bool,
     ) -> Option<&RuntimeArray> {
         for (id, entry) in self.objects.iter().enumerate() {
-            if let Some(array) = entry {
+            if let Some(array) = entry.as_deref() {
                 let key = format!("object:{id}");
                 if matches(&key) {
                     return Some(array);
@@ -1458,6 +1516,21 @@ impl ReferenceFieldStore {
                 .then(|| (reference.as_str(), FieldsView::map(fields)))
         })
     }
+    pub(in crate::dex_run) fn visit_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        for fields in self.fields.values() {
+            for value in fields.values() {
+                match value {
+                    DexValue::Object(obj) => visit_obj(obj.id),
+                    DexValue::Reference(r) => visit_ref(r),
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 impl InstanceFieldStore {
@@ -1490,6 +1563,63 @@ impl InstanceFieldStore {
     #[inline]
     pub(in crate::dex_run) fn object_class_rc(&self, id: u64) -> Option<Rc<str>> {
         self.object_data(id)?.class_descriptor.clone()
+    }
+
+    pub(in crate::dex_run) fn visit_object_field_gc_refs(
+        &self,
+        id: u64,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        let Some(obj) = self.object_data(id) else {
+            return;
+        };
+        match &obj.storage {
+            FieldStorage::Slots {
+                tags, words, boxed, ..
+            } => {
+                for i in 0..tags.len() {
+                    match tags[i] {
+                        FIELD_TAG_OBJECT | FIELD_TAG_BOXED_OBJECT => visit_obj(words[i]),
+                        FIELD_TAG_REFERENCE => {
+                            if let Some(s) =
+                                crate::dex_interpreter::lookup_interned_str_ref(words[i])
+                            {
+                                visit_ref(s);
+                            }
+                        }
+                        FIELD_TAG_BOXED_REFERENCE => {
+                            if let Some(Some(s)) = boxed.get(i) {
+                                visit_ref(s);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            FieldStorage::Map(map) => {
+                for value in map.values() {
+                    match value {
+                        DexValue::Object(child) => visit_obj(child.id),
+                        DexValue::Reference(r) => visit_ref(r),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    pub(in crate::dex_run) fn sweep_unmarked(&mut self, marked: &[bool], freed: &mut Vec<u64>) {
+        for id in 1..self.objects.len() {
+            if !marked.get(id).copied().unwrap_or(false)
+                && (self.objects[id].is_some() || self.object_classes[id].is_some())
+            {
+                self.objects[id] = None;
+                self.headers[id] = JitObjectHeader::default();
+                self.object_classes[id] = None;
+                freed.push(id as u64);
+            }
+        }
     }
 
     #[inline]
@@ -2187,6 +2317,21 @@ impl StaticFieldStore {
             .entry(field.class_descriptor.clone())
             .or_default()
             .insert(field.display_signature(), value)
+    }
+    pub(in crate::dex_run) fn visit_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        for class in self.classes.values() {
+            for value in class.values.iter().flatten() {
+                match value {
+                    DexValue::Object(obj) => visit_obj(obj.id),
+                    DexValue::Reference(r) => visit_ref(r),
+                    _ => {}
+                }
+            }
+        }
     }
 }
 

@@ -283,6 +283,23 @@ impl dyn FrameworkVm + '_ {
         shared_preferences_default_int(invocation)
     }
 
+    pub(crate) fn shared_preferences_get_float(&self, invocation: &DexInvocation) -> Option<f32> {
+        let key =
+            self.shared_preferences_entry_key(&invocation.arguments[0], &invocation.arguments[1])?;
+
+        if let Some(DexValue::Float(value)) = self
+            .framework()
+            .storage
+            .borrow()
+            .shared_preferences_entries
+            .get(&key)
+        {
+            return Some(*value);
+        }
+
+        shared_preferences_default_float(invocation)
+    }
+
     pub(crate) fn shared_preferences_get_long(&self, invocation: &DexInvocation) -> Option<i64> {
         let key =
             self.shared_preferences_entry_key(&invocation.arguments[0], &invocation.arguments[1])?;
@@ -350,6 +367,21 @@ impl dyn FrameworkVm + '_ {
         };
 
         self.write_shared_preferences_editor_value(invocation, DexValue::Int(value))
+    }
+
+    pub(crate) fn shared_preferences_editor_put_float(
+        &self,
+        invocation: &DexInvocation,
+    ) -> Option<DexValue> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+
+        let DexValue::Float(value) = invocation.arguments[2] else {
+            return None;
+        };
+
+        self.write_shared_preferences_editor_value(invocation, DexValue::Float(value))
     }
 
     pub(crate) fn shared_preferences_editor_put_long(
@@ -726,6 +758,18 @@ pub(crate) fn shared_preferences_default_int(invocation: &DexInvocation) -> Opti
     }
 
     let DexValue::Int(default_value) = invocation.arguments[2] else {
+        return None;
+    };
+
+    Some(default_value)
+}
+
+pub(crate) fn shared_preferences_default_float(invocation: &DexInvocation) -> Option<f32> {
+    if invocation.arguments.len() != 3 {
+        return None;
+    }
+
+    let DexValue::Float(default_value) = invocation.arguments[2] else {
         return None;
     };
 

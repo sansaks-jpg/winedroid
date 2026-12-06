@@ -95,6 +95,24 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         instance_fields: &[],
         methods: &[],
     },
+    // cite: frameworks-base AccessibilityNodeInfo.java#AccessibilityAction
+    FrameworkClassSpec {
+        descriptor: "Landroid/view/accessibility/AccessibilityNodeInfo$AccessibilityAction;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_FINAL,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "(ILjava/lang/CharSequence;)V",
+                handler: accessibility_action_init,
+            },
+        ],
+    },
 ];
 
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -262,4 +280,36 @@ fn remove_touch_exploration_listener(
     }
 
     Ok(Some(DexExecutionResult::Int(i32::from(removed))))
+}
+
+// cite: frameworks-base AccessibilityNodeInfo.java#AccessibilityAction
+fn accessibility_action_init(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, action_id, label]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, action_id, label) = (receiver.clone(), action_id.clone(), label.clone());
+    if !call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor:
+                "Landroid/view/accessibility/AccessibilityNodeInfo$AccessibilityAction;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "mActionId".to_owned(),
+        },
+        action_id,
+    ) || !call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor:
+                "Landroid/view/accessibility/AccessibilityNodeInfo$AccessibilityAction;".to_owned(),
+            type_descriptor: "Ljava/lang/CharSequence;".to_owned(),
+            name: "mLabel".to_owned(),
+        },
+        label,
+    ) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Void))
 }

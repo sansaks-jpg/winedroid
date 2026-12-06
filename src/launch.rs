@@ -43,21 +43,7 @@ pub(crate) fn launch_apk_with_display_size(
     if let Some(display_size) = display_size {
         config = config.override_display_size(display_size);
     }
-    // cite: frameworks-base ActivityInfo.java#SCREEN_ORIENTATION_LANDSCAPE, SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-    if report
-        .manifest()
-        .launchable_activities()
-        .first()
-        .and_then(|name| report.manifest().activity(name))
-        .is_some_and(crate::manifest::Activity::requests_landscape)
-    {
-        let current = config.display_size();
-        if current.width() < current.height() {
-            if let Ok(landscape) = DisplaySize::new(current.height(), current.width()) {
-                config = config.override_display_size(landscape);
-            }
-        }
-    }
+    config = apply_manifest_orientation(config, report.manifest());
     let installed_app = {
         let _span = trace::span("install", "install APK");
         install::install_apk(&prefix, apk_path, &report)?
@@ -69,6 +55,51 @@ pub(crate) fn launch_apk_with_display_size(
         LaunchMetadata::from_report(&report)?,
         config,
     )
+}
+
+fn apply_manifest_orientation(
+    config: WinedroidConfig,
+    manifest: &crate::manifest::AndroidManifest,
+) -> WinedroidConfig {
+    // cite: frameworks-base ActivityInfo.java#SCREEN_ORIENTATION_LANDSCAPE, SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    if manifest
+        .launchable_activities()
+        .first()
+        .and_then(|name| manifest.activity(name))
+        .is_some_and(crate::manifest::Activity::requests_landscape)
+    {
+        let current = config.display_size();
+        if current.width() < current.height() {
+            if let Ok(landscape) = DisplaySize::new(current.height(), current.width()) {
+                return config.override_display_size(landscape);
+            }
+        }
+    }
+    config
+}
+
+fn load_installed_manifest(
+    installed_app: &InstalledApp,
+) -> Result<Option<crate::manifest::AndroidManifest>> {
+    let runtime_manifest = installed_app.runtime_dir.join("AndroidManifest.xml");
+    let data = if runtime_manifest.exists() {
+        Some(std::fs::read(&runtime_manifest).map_err(|error| {
+            WinedroidError::with_source(
+                format!(
+                    "failed to read installed AndroidManifest.xml `{}`",
+                    runtime_manifest.display()
+                ),
+                error,
+            )
+        })?)
+    } else if installed_app.source_apk.exists() {
+        let mut apk = crate::apk::ApkArchive::open(&installed_app.source_apk)?;
+        apk.read_optional_file("AndroidManifest.xml")?
+    } else {
+        None
+    };
+    data.map(|bytes| crate::manifest::parse_manifest(&bytes))
+        .transpose()
 }
 
 pub fn install(apk_path: &Path) -> Result<()> {
@@ -104,25 +135,56 @@ pub fn launch_installed(package_name: &str) -> Result<()> {
         let _span = trace::span("launch", "resolve prefix");
         WinedroidPrefix::default()?
     };
+    launch_installed_in_prefix(&prefix, package_name)
+}
+
+fn launch_installed_in_prefix(prefix: &WinedroidPrefix, package_name: &str) -> Result<()> {
     let installed_app = {
         let _span = trace::span("install", "load installed package");
-        InstalledApp::load(&prefix, package_name)?
+        InstalledApp::load(prefix, package_name)?
     };
     let artifact = {
         let _span = trace::span("install", "load package artifact");
         installed_app.artifact()?
     };
-    let config = {
+    let mut config = {
         let _span = trace::span("launch", "load Winedroid config");
-        WinedroidConfig::load_or_create(&prefix)?
+        WinedroidConfig::load_or_create(prefix)?
     };
+    let manifest = {
+        let _span = trace::span("launch", "load installed AndroidManifest.xml");
+        load_installed_manifest(&installed_app)?
+    };
+    if let Some(manifest) = manifest.as_ref() {
+        config = apply_manifest_orientation(config, manifest);
+    }
 
     run_installed(
-        &prefix,
+        prefix,
         installed_app,
-        LaunchMetadata::from_artifact(&artifact),
+        LaunchMetadata::from_artifact(&artifact).with_manifest(manifest),
         config,
     )
+}
+
+// cite: frameworks-base Intent.java#CATEGORY_HOME
+pub fn launch_home() -> Result<()> {
+    let _span = trace::span("launch", "launch home launcher");
+    let prefix = WinedroidPrefix::default()?;
+    let installed = install::list_installed(&prefix)?;
+
+    for artifact in installed {
+        let installed_app = InstalledApp::load(&prefix, &artifact.package_name)?;
+        if let Some(manifest) = load_installed_manifest(&installed_app)? {
+            if !manifest.home_activities().is_empty() {
+                return launch_installed_in_prefix(&prefix, &artifact.package_name);
+            }
+        }
+    }
+
+    Err(WinedroidError::new(
+        "no Home Launcher APK is installed in this prefix; install Lawnchair first (`winedroid install <lawnchair.apk>`)",
+    ))
 }
 
 struct LaunchMetadata {
@@ -165,6 +227,11 @@ impl LaunchMetadata {
             native_dependency_plan,
             manifest: None,
         }
+    }
+
+    fn with_manifest(mut self, manifest: Option<crate::manifest::AndroidManifest>) -> Self {
+        self.manifest = manifest;
+        self
     }
 }
 
@@ -578,6 +645,7 @@ mod tests {
             action_bar_overflow_open: false,
             action_bar_present: false,
             action_bar_home_as_up: false,
+            window_no_title: false,
             options_menu: Vec::new(),
         };
         let mut elements = Vec::new();
@@ -1211,6 +1279,22 @@ mod tests {
             })));
     }
 
+    #[test]
+    fn apply_manifest_orientation_swaps_portrait_display_for_landscape_activity() {
+        // cite: frameworks-base ActivityInfo.java#SCREEN_ORIENTATION_LANDSCAPE
+        let mut main = activity("com.example.Main");
+        main.screen_orientation = Some(0);
+        let manifest = AndroidManifest {
+            package_name: Some("com.example".to_owned()),
+            activities: vec![main],
+            ..AndroidManifest::default()
+        };
+        let config = WinedroidConfig::default();
+        let updated = apply_manifest_orientation(config, &manifest);
+
+        assert_eq!(updated.display_size(), DisplaySize::new(760, 420).unwrap());
+    }
+
     fn report_with_activities(activities: Vec<Activity>) -> inspect::InspectionReport {
         inspect::InspectionReport::for_test(AndroidManifest {
             package_name: Some("com.example".to_owned()),
@@ -1228,7 +1312,11 @@ mod tests {
             target_activity: None,
             has_main_action: true,
             has_launcher_category: true,
+            has_home_category: false,
             label: None,
+            label_text: None,
+            icon: None,
+            round_icon: None,
             theme: None,
             screen_orientation: None,
         }

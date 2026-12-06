@@ -129,6 +129,73 @@ impl dyn FrameworkVm + '_ {
         Ok(previous)
     }
 
+    // cite: libcore Map.java#putIfAbsent
+    // cite: libcore ConcurrentHashMap.java#putIfAbsent
+    pub(crate) fn hash_map_put_if_absent(&self, invocation: &DexInvocation) -> Option<DexValue> {
+        if invocation.arguments.len() != 3 {
+            return None;
+        }
+
+        let entry_key = self.map_storage_entry_key(&invocation.arguments[1]);
+        let key = invocation.arguments[1].clone();
+        let value = invocation.arguments[2].clone();
+
+        let mut runtime = self.framework().collections.borrow_mut();
+        let entries = runtime
+            .map_entries
+            .entry_or_default_value(&invocation.arguments[0]);
+        if let Some((_, existing)) = entries.get(&entry_key) {
+            if !matches!(existing, DexValue::Null) {
+                return Some(existing.clone());
+            }
+        }
+        entries.insert(entry_key, (key, value));
+        Some(DexValue::Null)
+    }
+
+    // cite: libcore Map.java#putIfAbsent
+    // cite: libcore ConcurrentHashMap.java#putIfAbsent
+    pub(crate) fn java_hash_map_put_if_absent(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<DexValue> {
+        if invocation.arguments.len() != 3 {
+            return Err(WinedroidError::new(format!(
+                "Map.putIfAbsent(Object,Object) expected 3 arguments, got {}",
+                invocation.arguments.len()
+            )));
+        }
+
+        let map = &invocation.arguments[0];
+        let key = invocation.arguments[1].clone();
+        let value = invocation.arguments[2].clone();
+
+        if let Some((entry_key, stored_key, existing_value)) =
+            self.java_hash_map_find_entry(map, &key, depth + 1)?
+        {
+            if !matches!(existing_value, DexValue::Null) {
+                return Ok(existing_value);
+            }
+            self.framework()
+                .collections
+                .borrow_mut()
+                .map_entries
+                .entry_or_default_value(map)
+                .insert(entry_key, (stored_key, value));
+            return Ok(DexValue::Null);
+        }
+
+        let entry_key = self.map_storage_entry_key(&key);
+        self.framework()
+            .collections
+            .borrow_mut()
+            .map_entries
+            .entry_or_default_value(map)
+            .insert(entry_key, (key, value));
+        Ok(DexValue::Null)
+    }
+
     pub(crate) fn java_remove_hash_map_value(
         &self,
         invocation: &DexInvocation,
@@ -222,22 +289,41 @@ impl dyn FrameworkVm + '_ {
     ) -> Result<Option<(String, DexValue, DexValue)>> {
         let direct_entry_key = self.map_storage_entry_key(needle);
 
-        let entries = {
+        let (direct_hit, entries) = {
             let runtime = self.framework().collections.borrow();
             let Some(map_table) = runtime.map_entries.get_value(map) else {
                 return Ok(None);
             };
             if let Some((stored_key, value)) = map_table.get(&direct_entry_key) {
-                return Ok(Some((direct_entry_key, stored_key.clone(), value.clone())));
+                if self.value_uses_direct_map_key_only(needle) || stored_key == needle {
+                    return Ok(Some((direct_entry_key, stored_key.clone(), value.clone())));
+                }
+                let entries = map_table
+                    .iter()
+                    .map(|(entry_key, (key, value))| {
+                        (entry_key.clone(), key.clone(), value.clone())
+                    })
+                    .collect::<Vec<_>>();
+                (Some((stored_key.clone(), value.clone())), entries)
+            } else {
+                if self.value_uses_direct_map_key_only(needle) {
+                    return Ok(None);
+                }
+                let entries = map_table
+                    .iter()
+                    .map(|(entry_key, (key, value))| {
+                        (entry_key.clone(), key.clone(), value.clone())
+                    })
+                    .collect::<Vec<_>>();
+                (None, entries)
             }
-            if self.value_uses_direct_map_key_only(needle) {
-                return Ok(None);
-            }
-            map_table
-                .iter()
-                .map(|(entry_key, (key, value))| (entry_key.clone(), key.clone(), value.clone()))
-                .collect::<Vec<_>>()
         };
+
+        if let Some((stored_key, value)) = direct_hit {
+            if self.runtime_values_equal(needle, &stored_key, depth + 1, true)? {
+                return Ok(Some((direct_entry_key, stored_key, value)));
+            }
+        }
 
         for (entry_key, stored_key, value) in entries {
             if self.runtime_values_equal(needle, &stored_key, depth + 1, true)? {
@@ -272,6 +358,9 @@ impl dyn FrameworkVm + '_ {
     fn class_backed_storage_key(&self, value: &DexValue) -> Option<String> {
         let descriptor = value_class_descriptor(value)?;
         let fields = self.raw_fields_of_value(value)?;
+        if fields.len() != 1 {
+            return None;
+        }
         for (field, field_value) in fields {
             let Some(rest) = field.strip_prefix(descriptor) else {
                 continue;
@@ -290,19 +379,21 @@ impl dyn FrameworkVm + '_ {
 
     fn class_and_value_storage_key(&self, value: &DexValue) -> Option<String> {
         let descriptor = value_class_descriptor(value)?;
+        let fields = self.raw_fields_of_value(value)?;
+        if fields.len() != 2 {
+            return None;
+        }
         let mut class_part = None;
         let mut value_part = None;
 
-        if let Some(fields) = self.raw_fields_of_value(value) {
-            for (field, field_value) in fields {
-                let Some(rest) = field.strip_prefix(descriptor) else {
-                    continue;
-                };
-                if rest.starts_with(".a:") {
-                    class_part = Some(field_value);
-                } else if rest.starts_with(".b:") {
-                    value_part = Some(field_value);
-                }
+        for (field, field_value) in fields {
+            let Some(rest) = field.strip_prefix(descriptor) else {
+                continue;
+            };
+            if rest.starts_with(".a:") {
+                class_part = Some(field_value);
+            } else if rest.starts_with(".b:") {
+                value_part = Some(field_value);
             }
         }
 
@@ -5719,6 +5810,15 @@ impl dyn FrameworkVm + '_ {
         }
 
         if uses_key_eq
+            && method.name == "putIfAbsent"
+            && method.proto.descriptor()
+                == "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+        {
+            let previous = self.java_hash_map_put_if_absent(invocation, depth + 1)?;
+            return Ok(Some(DexExecutionResult::Value(previous)));
+        }
+
+        if uses_key_eq
             && method.name == "remove"
             && method
                 .proto
@@ -5932,6 +6032,7 @@ pub(crate) fn is_supported_map_class(class_descriptor: &str) -> bool {
             | "Ljava/util/LinkedHashMap;"
             | "Ljava/util/TreeMap;"
             | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentMap;"
             | "Ljava/util/concurrent/ConcurrentHashMap;"
     )
 }
@@ -5944,6 +6045,7 @@ fn is_java_key_equality_map_class(class_descriptor: &str) -> bool {
             | "Ljava/util/HashMap;"
             | "Ljava/util/LinkedHashMap;"
             | "Ljava/util/WeakHashMap;"
+            | "Ljava/util/concurrent/ConcurrentMap;"
             | "Ljava/util/concurrent/ConcurrentHashMap;"
     )
 }

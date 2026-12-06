@@ -76,6 +76,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
+            // cite: libcore ScheduledExecutorService.java#schedule, scheduleAtFixedRate, scheduleWithFixedDelay
             MethodSpec {
                 name: "execute",
                 proto: "(Ljava/lang/Runnable;)V",
@@ -92,9 +93,29 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 handler: executor_service_submit_callable,
             },
             MethodSpec {
+                name: "schedule",
+                proto: "(Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+                handler: scheduled_executor_schedule_runnable,
+            },
+            MethodSpec {
+                name: "scheduleAtFixedRate",
+                proto: "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+                handler: scheduled_executor_schedule_periodic,
+            },
+            MethodSpec {
+                name: "scheduleWithFixedDelay",
+                proto: "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+                handler: scheduled_executor_schedule_periodic,
+            },
+            MethodSpec {
                 name: "shutdown",
                 proto: "()V",
                 handler: noop_void,
+            },
+            MethodSpec {
+                name: "shutdownNow",
+                proto: "()Ljava/util/List;",
+                handler: executor_shutdown_now,
             },
         ],
     },
@@ -228,6 +249,26 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;",
                 handler: executor_service_submit_callable,
             },
+            MethodSpec {
+                name: "schedule",
+                proto: "(Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+                handler: scheduled_executor_schedule_runnable,
+            },
+            MethodSpec {
+                name: "scheduleAtFixedRate",
+                proto: "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+                handler: scheduled_executor_schedule_periodic,
+            },
+            MethodSpec {
+                name: "scheduleWithFixedDelay",
+                proto: "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+                handler: scheduled_executor_schedule_periodic,
+            },
+            MethodSpec {
+                name: "shutdownNow",
+                proto: "()Ljava/util/List;",
+                handler: executor_shutdown_now,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -240,7 +281,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore Executors.java#newFixedThreadPool, newCachedThreadPool, newSingleThreadExecutor, newSingleThreadScheduledExecutor
+            // cite: libcore Executors.java#newFixedThreadPool, newCachedThreadPool, newSingleThreadExecutor, newSingleThreadScheduledExecutor, newScheduledThreadPool
+            MethodSpec {
+                name: "newFixedThreadPool",
+                proto: "(I)Ljava/util/concurrent/ExecutorService;",
+                handler: new_fixed_thread_pool,
+            },
             MethodSpec {
                 name: "newFixedThreadPool",
                 proto: "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;",
@@ -276,11 +322,80 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ScheduledExecutorService;",
                 handler: new_single_thread_scheduled_executor,
             },
+            MethodSpec {
+                name: "newScheduledThreadPool",
+                proto: "(I)Ljava/util/concurrent/ScheduledExecutorService;",
+                handler: new_scheduled_thread_pool,
+            },
+            MethodSpec {
+                name: "newScheduledThreadPool",
+                proto: "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ScheduledExecutorService;",
+                handler: new_scheduled_thread_pool,
+            },
             // cite: libcore Executors.java#defaultThreadFactory
             MethodSpec {
                 name: "defaultThreadFactory",
                 proto: "()Ljava/util/concurrent/ThreadFactory;",
                 handler: default_thread_factory,
+            },
+            // cite: libcore Executors.java#unconfigurableExecutorService
+            MethodSpec {
+                name: "unconfigurableExecutorService",
+                proto: "(Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;",
+                handler: unconfigurable_executor_service,
+            },
+        ],
+    },
+    // cite: libcore RejectedExecutionHandler.java#RejectedExecutionHandler
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/RejectedExecutionHandler;",
+        superclass: None,
+        interfaces: &[],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
+    },
+    // cite: libcore AbstractExecutorService.java#AbstractExecutorService
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/AbstractExecutorService;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/util/concurrent/ExecutorService;"],
+        modifiers: ACC_PUBLIC | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+        ],
+    },
+    // cite: libcore ThreadPoolExecutor.java#DiscardPolicy
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/ThreadPoolExecutor$DiscardPolicy;",
+        superclass: Some("Ljava/lang/Object;"),
+        interfaces: &["Ljava/util/concurrent/RejectedExecutionHandler;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: noop_void,
+            },
+            MethodSpec {
+                name: "rejectedExecution",
+                proto: "(Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V",
+                handler: noop_void,
             },
         ],
     },
@@ -294,13 +409,40 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore Future.java#get
+            // cite: libcore Future.java#get, cancel, isCancelled, isDone
             MethodSpec {
                 name: "get",
                 proto: "()Ljava/lang/Object;",
                 handler: future_get,
             },
+            MethodSpec {
+                name: "cancel",
+                proto: "(Z)Z",
+                handler: future_cancel,
+            },
+            MethodSpec {
+                name: "isCancelled",
+                proto: "()Z",
+                handler: future_task_is_cancelled,
+            },
+            MethodSpec {
+                name: "isDone",
+                proto: "()Z",
+                handler: future_task_is_done,
+            },
         ],
+    },
+    // cite: libcore ScheduledFuture.java#ScheduledFuture
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/ScheduledFuture;",
+        superclass: None,
+        interfaces: &["Ljava/util/concurrent/Future;"],
+        modifiers: ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/RunnableFuture;",
@@ -323,7 +465,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         static_fields: &[],
         instance_fields: &[],
         methods: &[
-            // cite: libcore FutureTask.java#FutureTask, cancel, isCancelled, isDone, get
+            // cite: libcore FutureTask.java#FutureTask, cancel, isCancelled, isDone, get, run
             MethodSpec {
                 name: "<init>",
                 proto: "(Ljava/util/concurrent/Callable;)V",
@@ -354,7 +496,24 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/Object;",
                 handler: future_task_get,
             },
+            MethodSpec {
+                name: "run",
+                proto: "()V",
+                handler: future_task_run_method,
+            },
         ],
+    },
+    // cite: libcore ScheduledThreadPoolExecutor.java#ScheduledFutureTask
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/ScheduledThreadPoolExecutor$ScheduledFutureTask;",
+        superclass: Some("Ljava/util/concurrent/FutureTask;"),
+        interfaces: &["Ljava/util/concurrent/ScheduledFuture;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[],
     },
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/ExecutionException;",
@@ -407,7 +566,7 @@ fn new_fixed_thread_pool(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     let Some(args) = call.args() else {
         return Ok(None);
     };
-    if args.len() != 2 {
+    if args.is_empty() || args.len() > 2 {
         return Ok(None);
     }
     let DexValue::Int(thread_count) = args[0] else {
@@ -419,6 +578,28 @@ fn new_fixed_thread_pool(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from(format!(
             "Ljava/util/concurrent/ExecutorService;.fixed/{thread_count}"
+        )),
+    ))))
+}
+
+// cite: libcore Executors.java#newScheduledThreadPool
+fn new_scheduled_thread_pool(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.is_empty() || args.len() > 2 {
+        return Ok(None);
+    }
+    let DexValue::Int(core_pool_size) = args[0] else {
+        return Ok(None);
+    };
+    if core_pool_size < 0 {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    Ok(Some(DexExecutionResult::Value(DexValue::Reference(
+        Rc::from(format!(
+            "Ljava/util/concurrent/ScheduledExecutorService;.scheduled/{core_pool_size}"
         )),
     ))))
 }
@@ -520,6 +701,138 @@ fn future_task_get(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRe
     Ok(Some(call.vm().future_task_get(invocation, call.depth())?))
 }
 
+// cite: libcore Future.java#cancel
+fn future_cancel(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .future_task_cancel(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+// cite: libcore FutureTask.java#run
+fn future_task_run_method(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let result = call.vm().future_task_run_inline(invocation, call.depth())?;
+    Ok(Some(result))
+}
+
+// cite: libcore ScheduledThreadPoolExecutor.java#schedule
+fn scheduled_executor_schedule_runnable(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (executor, runnable, delay, unit) = match args {
+        [executor, runnable, DexValue::Long(delay), DexValue::Long(_), unit] => {
+            (executor.clone(), runnable.clone(), *delay, unit.clone())
+        }
+        [executor, runnable, DexValue::Long(delay), unit] => {
+            (executor.clone(), runnable.clone(), *delay, unit.clone())
+        }
+        _ => return Ok(None),
+    };
+    if matches!(runnable, DexValue::Null | DexValue::Int(0)) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let delay_ms = (super::time_unit::duration_to_nanos(delay.max(0), &unit) / 1_000_000).max(0);
+    let task = allocate_scheduled_future_task(call, &executor, runnable, delay_ms, 0);
+    Ok(Some(DexExecutionResult::Value(task)))
+}
+
+// cite: libcore ScheduledThreadPoolExecutor.java#scheduleAtFixedRate, scheduleWithFixedDelay
+fn scheduled_executor_schedule_periodic(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let (executor, runnable, initial_delay, period, unit) = match args {
+        [executor, runnable, DexValue::Long(initial), DexValue::Long(_), DexValue::Long(period), DexValue::Long(_), unit] => {
+            (
+                executor.clone(),
+                runnable.clone(),
+                *initial,
+                *period,
+                unit.clone(),
+            )
+        }
+        [executor, runnable, DexValue::Long(initial), DexValue::Long(period), unit] => (
+            executor.clone(),
+            runnable.clone(),
+            *initial,
+            *period,
+            unit.clone(),
+        ),
+        _ => return Ok(None),
+    };
+    if matches!(runnable, DexValue::Null | DexValue::Int(0)) {
+        let ex = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    if period <= 0 {
+        let ex = call.alloc_object("Ljava/lang/IllegalArgumentException;");
+        return Ok(Some(DexExecutionResult::Throw(ex)));
+    }
+    let initial_ms =
+        (super::time_unit::duration_to_nanos(initial_delay.max(0), &unit) / 1_000_000).max(0);
+    let period_ms = (super::time_unit::duration_to_nanos(period, &unit) / 1_000_000).max(1);
+    let task = allocate_scheduled_future_task(call, &executor, runnable, initial_ms, period_ms);
+    Ok(Some(DexExecutionResult::Value(task)))
+}
+
+fn allocate_scheduled_future_task(
+    call: &mut FrameworkCall<'_>,
+    executor: &DexValue,
+    runnable: DexValue,
+    initial_delay_ms: i64,
+    period_ms: i64,
+) -> DexValue {
+    let executor_key = call.value_identity_key(executor);
+    let task = call.alloc_object(
+        "Ljava/util/concurrent/ScheduledThreadPoolExecutor$ScheduledFutureTask;",
+    );
+    call.write_field(
+        &task,
+        &crate::framework::android::os::impls::future_task_runnable_field(),
+        runnable,
+    );
+    call.write_field(
+        &task,
+        &crate::framework::android::os::impls::future_task_runnable_result_field(),
+        DexValue::Null,
+    );
+    call.write_field(
+        &task,
+        &crate::framework::android::os::impls::scheduled_future_period_field(),
+        DexValue::Long(period_ms),
+    );
+    call.write_field(
+        &task,
+        &crate::framework::android::os::impls::scheduled_future_executor_key_field(),
+        DexValue::String(Rc::from(executor_key.as_str())),
+    );
+    call.vm()
+        .vm_post_handler_runnable(executor_key, task.clone(), initial_delay_ms, false);
+    task
+}
+
+// cite: libcore ThreadPoolExecutor.java#shutdownNow
+fn executor_shutdown_now(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    if let Some(executor) = call.arg(0) {
+        let key = call.value_identity_key(executor);
+        call.vm().remove_handler_runnables(&key, None);
+    }
+    let empty_list = call.alloc_object("Ljava/util/ArrayList;");
+    Ok(Some(DexExecutionResult::Value(empty_list)))
+}
+
 fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Void))
 }
@@ -532,6 +845,20 @@ fn default_thread_factory(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     Ok(Some(DexExecutionResult::Value(DexValue::Reference(
         Rc::from("Ljava/util/concurrent/ThreadFactory;.default"),
     ))))
+}
+
+// cite: libcore Executors.java#unconfigurableExecutorService
+fn unconfigurable_executor_service(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some(executor) = call.arg(0) else {
+        return Ok(None);
+    };
+    if matches!(executor, DexValue::Null | DexValue::Int(0)) {
+        let exception = call.alloc_object("Ljava/lang/NullPointerException;");
+        return Ok(Some(DexExecutionResult::Throw(exception)));
+    }
+    Ok(Some(DexExecutionResult::Value(executor.clone())))
 }
 
 // cite: libcore Executors.java#DefaultThreadFactory

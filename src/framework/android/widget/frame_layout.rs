@@ -74,6 +74,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
             // cite: frameworks-base FrameLayout.java#LayoutParams
             MethodSpec {
                 name: "<init>",
+                proto: "(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                handler: layout_params_init_attrs,
+            },
+            MethodSpec {
+                name: "<init>",
                 proto: "(II)V",
                 handler: layout_params_init_size,
             },
@@ -132,6 +137,48 @@ fn should_delay_child_pressed_state(
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Int(0)))
+}
+
+// cite: frameworks-base FrameLayout.java#LayoutParams
+fn layout_params_init_attrs(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    let Some(receiver) = args.first() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let receiver = receiver.clone();
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "width".to_owned(),
+        },
+        DexValue::Int(-1),
+    );
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/view/ViewGroup$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "height".to_owned(),
+        },
+        DexValue::Int(-1),
+    );
+    call.write_field(
+        &receiver,
+        &DexFieldId {
+            class_descriptor: "Landroid/widget/FrameLayout$LayoutParams;".to_owned(),
+            type_descriptor: "I".to_owned(),
+            name: "gravity".to_owned(),
+        },
+        DexValue::Int(-1),
+    );
+    Ok(Some(DexExecutionResult::Void))
 }
 
 // cite: frameworks-base FrameLayout.java#LayoutParams

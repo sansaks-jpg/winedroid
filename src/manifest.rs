@@ -6,6 +6,8 @@ use crate::error::{Result, WinedroidError};
 
 const ACTION_MAIN: &str = "android.intent.action.MAIN";
 const CATEGORY_LAUNCHER: &str = "android.intent.category.LAUNCHER";
+// cite: frameworks-base Intent.java#CATEGORY_HOME
+const CATEGORY_HOME: &str = "android.intent.category.HOME";
 const ANDROID_NAMESPACE: &str = "http://schemas.android.com/apk/res/android";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,6 +27,9 @@ pub struct AndroidManifest {
     pub services: Vec<Service>,
     pub application_meta_data: Vec<MetaDataEntry>,
     pub application_label: Option<u32>,
+    pub application_label_text: Option<String>,
+    pub application_icon: Option<u32>,
+    pub application_round_icon: Option<u32>,
     pub request_legacy_external_storage: Option<bool>,
     pub default_to_device_protected_storage: Option<bool>,
     pub direct_boot_aware: Option<bool>,
@@ -113,6 +118,17 @@ impl AndroidManifest {
             .collect()
     }
 
+    pub fn home_activities(&self) -> Vec<String> {
+        // cite: frameworks-base Intent.java#ACTION_MAIN, CATEGORY_HOME
+        // cite: frameworks-base ComponentInfo.java#isEnabled
+        self.activities
+            .iter()
+            .filter(|activity| activity.has_main_action && activity.has_home_category)
+            .filter(|activity| activity.is_enabled())
+            .map(|activity| activity.name.clone())
+            .collect()
+    }
+
     pub fn activity(&self, name: &str) -> Option<&Activity> {
         self.activities
             .iter()
@@ -157,7 +173,11 @@ pub struct Activity {
     pub target_activity: Option<String>,
     pub has_main_action: bool,
     pub has_launcher_category: bool,
+    pub has_home_category: bool,
     pub label: Option<u32>,
+    pub label_text: Option<String>,
+    pub icon: Option<u32>,
+    pub round_icon: Option<u32>,
     pub theme: Option<u32>,
     pub screen_orientation: Option<i32>,
 }
@@ -226,7 +246,11 @@ struct ActivityBuilder {
     target_activity: Option<String>,
     has_main_action: bool,
     has_launcher_category: bool,
+    has_home_category: bool,
     label: Option<u32>,
+    label_text: Option<String>,
+    icon: Option<u32>,
+    round_icon: Option<u32>,
     theme: Option<u32>,
     screen_orientation: Option<i32>,
 }
@@ -241,7 +265,11 @@ impl ActivityBuilder {
             target_activity: self.target_activity,
             has_main_action: self.has_main_action,
             has_launcher_category: self.has_launcher_category,
+            has_home_category: self.has_home_category,
             label: self.label,
+            label_text: self.label_text,
+            icon: self.icon,
+            round_icon: self.round_icon,
             theme: self.theme,
             screen_orientation: self.screen_orientation,
         }
@@ -434,7 +462,11 @@ fn read_manifest_attributes(manifest: &mut AndroidManifest, element: &XmlStartEl
 }
 
 fn read_application(manifest: &mut AndroidManifest, element: &XmlStartElement) -> Result<()> {
+    // cite: frameworks-base PackageParser.java#parseBaseApplication
     manifest.application_label = reference_attribute(element, "label");
+    manifest.application_label_text = non_resource_string_attribute(element, "label");
+    manifest.application_icon = reference_attribute(element, "icon");
+    manifest.application_round_icon = reference_attribute(element, "roundIcon");
     manifest.application_theme = reference_attribute(element, "theme");
     // cite: frameworks-base PackageParser.java#parseBaseApplication, AndroidManifestApplication_requestLegacyExternalStorage
     manifest.request_legacy_external_storage =
@@ -531,6 +563,7 @@ fn read_activity(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         _ => None,
     };
 
+    // cite: frameworks-base PackageParser.java#parseActivity
     Some(ActivityBuilder {
         name: resolved_name,
         exported: bool_attribute(element, "exported"),
@@ -539,7 +572,11 @@ fn read_activity(manifest: &AndroidManifest, element: &XmlStartElement) -> Optio
         target_activity,
         has_main_action: false,
         has_launcher_category: false,
+        has_home_category: false,
         label: reference_attribute(element, "label"),
+        label_text: non_resource_string_attribute(element, "label"),
+        icon: reference_attribute(element, "icon"),
+        round_icon: reference_attribute(element, "roundIcon"),
         theme: reference_attribute(element, "theme"),
         screen_orientation,
     })
@@ -625,6 +662,10 @@ fn read_category(current_activity: &mut Option<ActivityBuilder>, element: &XmlSt
     if category_name == CATEGORY_LAUNCHER {
         if let Some(activity) = current_activity {
             activity.has_launcher_category = true;
+        }
+    } else if category_name == CATEGORY_HOME {
+        if let Some(activity) = current_activity {
+            activity.has_home_category = true;
         }
     }
 }
@@ -1488,5 +1529,81 @@ mod tests {
         assert_eq!(parsed.services[0].name, "com.example.game.DiscoveryService");
         assert_eq!(parsed.services[0].meta_data.len(), 1);
         assert!(parsed.activities[0].requests_landscape());
+    }
+
+    #[test]
+    fn manifest_parses_application_and_activity_icon_round_icon_and_literal_label() {
+        // cite: frameworks-base PackageParser.java#parseBaseApplication, parseActivity
+        let events = vec![
+            start("manifest", vec![manifest_attr("package", "com.example.ui")]),
+            start(
+                "application",
+                vec![
+                    text_attr("label", "Literal App"),
+                    reference_attr("icon", 0x7f03_0001),
+                    reference_attr("roundIcon", 0x7f03_0002),
+                ],
+            ),
+            start(
+                "activity",
+                vec![
+                    text_attr("name", ".MainActivity"),
+                    text_attr("label", "Main Label"),
+                    reference_attr("icon", 0x7f03_0010),
+                    reference_attr("roundIcon", 0x7f03_0011),
+                ],
+            ),
+            end("activity"),
+            end("application"),
+            end("manifest"),
+        ];
+
+        let parsed = parse_events(&events).expect("manifest should parse");
+        assert_eq!(parsed.application_label_text.as_deref(), Some("Literal App"));
+        assert_eq!(parsed.application_icon, Some(0x7f03_0001));
+        assert_eq!(parsed.application_round_icon, Some(0x7f03_0002));
+        assert_eq!(parsed.activities[0].label_text.as_deref(), Some("Main Label"));
+        assert_eq!(parsed.activities[0].icon, Some(0x7f03_0010));
+        assert_eq!(parsed.activities[0].round_icon, Some(0x7f03_0011));
+    }
+
+    #[test]
+    fn finds_enabled_home_activities() {
+        // cite: frameworks-base Intent.java#ACTION_MAIN, CATEGORY_HOME
+        // cite: frameworks-base ComponentInfo.java#isEnabled
+        let events = vec![
+            start("manifest", vec![manifest_attr("package", "app.lawnchair")]),
+            start("application", vec![]),
+            start("activity", vec![text_attr("name", ".LawnchairLauncher")]),
+            start("intent-filter", Vec::new()),
+            start("action", vec![text_attr("name", ACTION_MAIN)]),
+            end("action"),
+            start("category", vec![text_attr("name", CATEGORY_HOME)]),
+            end("category"),
+            end("intent-filter"),
+            end("activity"),
+            start(
+                "activity",
+                vec![
+                    text_attr("name", ".DisabledHome"),
+                    bool_attr("enabled", false),
+                ],
+            ),
+            start("intent-filter", Vec::new()),
+            start("action", vec![text_attr("name", ACTION_MAIN)]),
+            end("action"),
+            start("category", vec![text_attr("name", CATEGORY_HOME)]),
+            end("category"),
+            end("intent-filter"),
+            end("activity"),
+            end("application"),
+            end("manifest"),
+        ];
+
+        let parsed = parse_events(&events).expect("manifest should parse");
+        assert_eq!(
+            parsed.home_activities(),
+            vec!["app.lawnchair.LawnchairLauncher".to_owned()]
+        );
     }
 }

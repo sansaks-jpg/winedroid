@@ -29,6 +29,11 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: init_with_flags,
             },
+            MethodSpec {
+                name: "<init>",
+                proto: "(Landroid/graphics/Paint;)V",
+                handler: init_copy,
+            },
             // cite: frameworks-base Paint.java#getTextBounds
             MethodSpec {
                 name: "getTextBounds",
@@ -209,11 +214,37 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/BlendMode;)V",
                 handler: set_blend_mode,
             },
-            // cite: frameworks-base Paint.java#setColorFilter
+            // cite: frameworks-base Paint.java#setColorFilter, getColorFilter, setXfermode, getXfermode
             MethodSpec {
                 name: "setColorFilter",
                 proto: "(Landroid/graphics/ColorFilter;)Landroid/graphics/ColorFilter;",
                 handler: set_color_filter,
+            },
+            MethodSpec {
+                name: "getColorFilter",
+                proto: "()Landroid/graphics/ColorFilter;",
+                handler: get_color_filter,
+            },
+            MethodSpec {
+                name: "setXfermode",
+                proto: "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;",
+                handler: set_xfermode,
+            },
+            MethodSpec {
+                name: "getXfermode",
+                proto: "()Landroid/graphics/Xfermode;",
+                handler: get_xfermode,
+            },
+            // cite: frameworks-base Paint.java#setMaskFilter, getMaskFilter
+            MethodSpec {
+                name: "setMaskFilter",
+                proto: "(Landroid/graphics/MaskFilter;)Landroid/graphics/MaskFilter;",
+                handler: set_mask_filter,
+            },
+            MethodSpec {
+                name: "getMaskFilter",
+                proto: "()Landroid/graphics/MaskFilter;",
+                handler: get_mask_filter,
             },
             // cite: frameworks-base Paint.java#getTextAlign
             MethodSpec {
@@ -438,30 +469,15 @@ fn set_flag_noop(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
     Ok(Some(DexExecutionResult::Void))
 }
 
-fn read_paint_text_size(call: &FrameworkCall<'_>, paint: &DexValue) -> f32 {
-    let field = crate::dex::DexFieldId {
-        class_descriptor: "Landroid/graphics/Paint;".to_owned(),
-        name: "textSize".to_owned(),
-        type_descriptor: "F".to_owned(),
-    };
-    match call.read_field(paint, &field) {
-        Some(DexValue::Float(s)) if s > 0.0 => s,
-        _ => 12.0,
-    }
-}
-
-fn write_font_metrics_fields(call: &mut FrameworkCall<'_>, metrics: &DexValue, text_size: f32) {
-    let top = -text_size * 1.056;
-    let ascent = -text_size * 0.928;
-    let descent = text_size * 0.244;
-    let bottom = text_size * 0.271;
-    let leading = 0.0f32;
+fn write_font_metrics_fields(call: &mut FrameworkCall<'_>, paint: &DexValue, metrics: &DexValue) {
+    let font = call.vm().build_paint_font(paint);
+    let (_, m) = font.metrics();
     for (name, val) in [
-        ("top", top),
-        ("ascent", ascent),
-        ("descent", descent),
-        ("bottom", bottom),
-        ("leading", leading),
+        ("top", m.top),
+        ("ascent", m.ascent),
+        ("descent", m.descent),
+        ("bottom", m.bottom),
+        ("leading", m.leading),
     ] {
         call.write_field(
             metrics,
@@ -481,8 +497,7 @@ fn measure_text(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResul
         return Ok(None);
     };
     let text = call.vm().string_text(text_arg).unwrap_or_default();
-    let text_size = read_paint_text_size(call, paint);
-    let width = (text.chars().count() as f32) * text_size * 0.6;
+    let width = call.vm().measure_paint_text(paint, &text);
     Ok(Some(DexExecutionResult::Value(DexValue::Float(width))))
 }
 
@@ -492,21 +507,25 @@ fn measure_text_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
         return Ok(None);
     };
     let text = call.vm().string_text(text_arg).unwrap_or_default();
-    let text_size = read_paint_text_size(call, paint);
-    let len = ((*end).max(0) - (*start).max(0)).max(0) as usize;
-    let chars = len.min(text.chars().count());
-    let width = (chars as f32) * text_size * 0.6;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let s = (*start).max(0) as usize;
+    let e = (*end).max(0) as usize;
+    let slice = if s <= e && e <= units.len() {
+        String::from_utf16_lossy(&units[s..e])
+    } else {
+        String::new()
+    };
+    let width = call.vm().measure_paint_text(paint, &slice);
     Ok(Some(DexExecutionResult::Value(DexValue::Float(width))))
 }
 
 // cite: frameworks-base Paint.java#getFontMetrics
 fn get_font_metrics(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
-    let Some(paint) = call.arg(0) else {
+    let Some(paint) = call.arg(0).cloned() else {
         return Ok(None);
     };
-    let text_size = read_paint_text_size(call, paint);
     let metrics = call.alloc_object("Landroid/graphics/Paint$FontMetrics;");
-    write_font_metrics_fields(call, &metrics, text_size);
+    write_font_metrics_fields(call, &paint, &metrics);
     Ok(Some(DexExecutionResult::Value(metrics)))
 }
 
@@ -515,14 +534,111 @@ fn get_font_metrics_into(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecu
     let Some([paint, metrics]) = call.args() else {
         return Ok(None);
     };
-    let text_size = read_paint_text_size(call, paint);
+    let paint = paint.clone();
     let metrics = metrics.clone();
+    let font = call.vm().build_paint_font(&paint);
+    let (spacing, _) = font.metrics();
     if !matches!(metrics, DexValue::Null) {
-        write_font_metrics_fields(call, &metrics, text_size);
+        write_font_metrics_fields(call, &paint, &metrics);
     }
-    Ok(Some(DexExecutionResult::Value(DexValue::Float(
-        text_size * 1.172,
-    ))))
+    Ok(Some(DexExecutionResult::Value(DexValue::Float(spacing))))
+}
+
+// cite: frameworks-base Paint.java#Paint
+fn init_copy(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([dst, src]) = call.args() else {
+        return Ok(None);
+    };
+    let (dst, src) = (dst.clone(), src.clone());
+    if matches!(src, DexValue::Null | DexValue::Int(0)) {
+        return Ok(Some(DexExecutionResult::Void));
+    }
+    let fields = [
+        ("flags", "I"),
+        ("hinting", "I"),
+        ("color", "I"),
+        ("colorLong", "J"),
+        ("alpha", "I"),
+        ("textSize", "F"),
+        ("textScaleX", "F"),
+        ("letterSpacing", "F"),
+        ("strokeWidth", "F"),
+        ("strokeMiter", "F"),
+        ("strokeCap", "Landroid/graphics/Paint$Cap;"),
+        ("strokeJoin", "Landroid/graphics/Paint$Join;"),
+        ("shader", "Landroid/graphics/Shader;"),
+        ("style", "Landroid/graphics/Paint$Style;"),
+        ("blendMode", "Landroid/graphics/BlendMode;"),
+        ("colorFilter", "Landroid/graphics/ColorFilter;"),
+        ("typeface", "Landroid/graphics/Typeface;"),
+        ("textAlign", "Landroid/graphics/Paint$Align;"),
+        ("xfermode", "Landroid/graphics/Xfermode;"),
+    ];
+    for (name, ty) in fields {
+        let field = crate::dex::DexFieldId {
+            class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+            name: name.to_owned(),
+            type_descriptor: ty.to_owned(),
+        };
+        if let Some(val) = call.read_field(&src, &field) {
+            call.write_field(&dst, &field, val);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Paint.java#getColorFilter
+fn get_color_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(paint) = call.arg(0) else {
+        return Ok(None);
+    };
+    let val = call
+        .read_field(
+            paint,
+            &crate::dex::DexFieldId {
+                class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+                name: "colorFilter".to_owned(),
+                type_descriptor: "Landroid/graphics/ColorFilter;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(val)))
+}
+
+// cite: frameworks-base Paint.java#setXfermode
+fn set_xfermode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([paint, xfermode]) = call.args() else {
+        return Ok(None);
+    };
+    let (paint, xfermode) = (paint.clone(), xfermode.clone());
+    call.write_field(
+        &paint,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+            name: "xfermode".to_owned(),
+            type_descriptor: "Landroid/graphics/Xfermode;".to_owned(),
+        },
+        xfermode.clone(),
+    );
+    Ok(Some(DexExecutionResult::Value(xfermode)))
+}
+
+// cite: frameworks-base Paint.java#getXfermode
+fn get_xfermode(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(paint) = call.arg(0) else {
+        return Ok(None);
+    };
+    let val = call
+        .read_field(
+            paint,
+            &crate::dex::DexFieldId {
+                class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+                name: "xfermode".to_owned(),
+                type_descriptor: "Landroid/graphics/Xfermode;".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(val)))
 }
 
 fn init_default(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
@@ -843,6 +959,55 @@ fn set_color_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .vm()
         .paint_set_color_filter(invocation)
         .map(DexExecutionResult::Value))
+}
+
+// cite: frameworks-base Paint.java#setMaskFilter
+fn set_mask_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, mask_filter]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let mask_filter = match mask_filter {
+        DexValue::Null | DexValue::Int(0) => DexValue::Null,
+        value if call.value_is_object_like(value) => value.clone(),
+        _ => return Ok(None),
+    };
+    let receiver = receiver.clone();
+    if !call.write_field(
+        &receiver,
+        &crate::dex::DexFieldId {
+            class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+            type_descriptor: "Landroid/graphics/MaskFilter;".to_owned(),
+            name: "maskFilter".to_owned(),
+        },
+        mask_filter.clone(),
+    ) {
+        return Ok(None);
+    }
+    Ok(Some(DexExecutionResult::Value(mask_filter)))
+}
+
+// cite: frameworks-base Paint.java#getMaskFilter
+fn get_mask_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    if !call.value_is_object_like(receiver) {
+        return Ok(None);
+    }
+    let value = call
+        .read_field(
+            receiver,
+            &crate::dex::DexFieldId {
+                class_descriptor: "Landroid/graphics/Paint;".to_owned(),
+                type_descriptor: "Landroid/graphics/MaskFilter;".to_owned(),
+                name: "maskFilter".to_owned(),
+            },
+        )
+        .unwrap_or(DexValue::Null);
+    Ok(Some(DexExecutionResult::Value(value)))
 }
 
 fn get_text_align(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {

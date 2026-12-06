@@ -248,6 +248,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Z",
                 handler: imm_is_active,
             },
+            // cite: frameworks-base InputMethodManager.java#isFullscreenMode
+            MethodSpec {
+                name: "isFullscreenMode",
+                proto: "()Z",
+                handler: imm_return_zero,
+            },
             // cite: frameworks-base InputMethodManager.java#restartInput
             MethodSpec {
                 name: "restartInput",
@@ -1001,4 +1007,9 @@ fn cursor_anchor_builder_init(call: &mut FrameworkCall<'_>) -> Result<Option<Dex
         return Ok(None);
     }
     Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base InputMethodManager.java#isFullscreenMode
+fn imm_return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(0)))
 }

@@ -256,11 +256,34 @@ impl dyn FrameworkVm + '_ {
             .inflated_layouts
             .push(layout_id);
         let root = self.layout_reference_for_id(layout_id);
+        let inflate_parent = invocation
+            .arguments
+            .get(2)
+            .filter(|parent| dex_value_is_object_like(parent));
+        let root_key = map_identity_key(&root);
         match initialization_depth {
             Some(depth) => {
-                self.register_initialized_layout_tree(layout_id, &root, depth)?;
+                self.register_layout_file_views(
+                    layout_id,
+                    Some(&root),
+                    &root_key,
+                    inflate_parent,
+                    None,
+                    0,
+                    Some(depth),
+                )?;
             }
-            None => self.register_inflated_layout_tree(layout_id, &root)?,
+            None => {
+                self.register_layout_file_views(
+                    layout_id,
+                    Some(&root),
+                    &root_key,
+                    inflate_parent,
+                    None,
+                    0,
+                    None,
+                )?;
+            }
         }
         let attached_parent =
             self.record_attached_content_layout(layout_id, invocation, expected_argument_count);
@@ -617,6 +640,117 @@ impl dyn FrameworkVm + '_ {
                         .map(|(view, _)| view.clone())
                         .or_else(|| attach_parent.cloned())
                         .filter(|parent| !matches!(parent, DexValue::Null));
+                    // cite: frameworks-base LayoutInflater.java#rInflate, inflate
+                    // cite: frameworks-base ViewGroup.java#generateLayoutParams
+                    if self
+                        .read_stored_instance_field(&view, &view_layout_params_field())
+                        .is_none()
+                    {
+                        let mut lp_from_parent = None;
+                        if let Some(parent_val) = parent.as_ref() {
+                            if let Some(parent_desc) = value_class_descriptor(parent_val) {
+                                let gen_lp_method = DexMethodId {
+                                    class_descriptor: parent_desc.to_owned(),
+                                    name: "generateLayoutParams".to_owned(),
+                                    proto: crate::dex::DexProto {
+                                        shorty: "LL".to_owned(),
+                                        return_type: "Landroid/view/ViewGroup$LayoutParams;"
+                                            .to_owned(),
+                                        parameters: vec!["Landroid/util/AttributeSet;".to_owned()],
+                                    },
+                                };
+                                if let Ok(Some(resolved)) = self
+                                    .resolve_exact_method_in_class_hierarchy(
+                                        parent_desc,
+                                        &gen_lp_method,
+                                    )
+                                {
+                                    if let Ok(DexExecutionResult::Value(val)) = self.execute_method(
+                                        None,
+                                        &resolved,
+                                        Some(&[parent_val.clone(), attrs.clone()]),
+                                        initialization_depth.unwrap_or(0) + 1,
+                                    ) {
+                                        if dex_value_is_object_like(&val) {
+                                            lp_from_parent = Some(val);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(lp) = lp_from_parent {
+                            self.write_stored_instance_field(&view, &view_layout_params_field(), lp);
+                        } else if let Some(parent_desc) =
+                            parent.as_ref().and_then(value_class_descriptor)
+                        {
+                            let mut lp_class: Option<&str> = None;
+                            let mut cur = Some(parent_desc.to_owned());
+                            for _ in 0..16 {
+                                let Some(desc) = cur else { break };
+                                match desc.as_str() {
+                                    "Landroid/widget/LinearLayout;" => {
+                                        lp_class = Some("Landroid/widget/LinearLayout$LayoutParams;");
+                                        break;
+                                    }
+                                    "Landroid/widget/RelativeLayout;" => {
+                                        lp_class =
+                                            Some("Landroid/widget/RelativeLayout$LayoutParams;");
+                                        break;
+                                    }
+                                    "Landroid/widget/FrameLayout;" => {
+                                        lp_class = Some("Landroid/widget/FrameLayout$LayoutParams;");
+                                        break;
+                                    }
+                                    _ => cur = self.superclass_descriptor(&desc),
+                                }
+                            }
+                            if let Some(lp_class) = lp_class {
+                                let lp = self.allocate_object(lp_class.to_owned());
+                                let mut width = -1i32;
+                                let mut height = -1i32;
+                                for attribute in &element.attributes {
+                                    if attribute.name == "layout_width" {
+                                        if let crate::binary_xml::XmlValue::Integer(v) =
+                                            attribute.value
+                                        {
+                                            width = v;
+                                        }
+                                    } else if attribute.name == "layout_height" {
+                                        if let crate::binary_xml::XmlValue::Integer(v) =
+                                            attribute.value
+                                        {
+                                            height = v;
+                                        }
+                                    }
+                                }
+                                self.write_stored_instance_field(
+                                    &lp,
+                                    &DexFieldId {
+                                        class_descriptor: "Landroid/view/ViewGroup$LayoutParams;"
+                                            .to_owned(),
+                                        name: "width".to_owned(),
+                                        type_descriptor: "I".to_owned(),
+                                    },
+                                    DexValue::Int(width),
+                                );
+                                self.write_stored_instance_field(
+                                    &lp,
+                                    &DexFieldId {
+                                        class_descriptor: "Landroid/view/ViewGroup$LayoutParams;"
+                                            .to_owned(),
+                                        name: "height".to_owned(),
+                                        type_descriptor: "I".to_owned(),
+                                    },
+                                    DexValue::Int(height),
+                                );
+                                self.write_stored_instance_field(
+                                    &view,
+                                    &view_layout_params_field(),
+                                    lp,
+                                );
+                            }
+                        }
+                    }
                     if let Some(parent) = parent {
                         if map_identity_key(&parent) != map_identity_key(&view) {
                             self.append_view_child(&parent, &view);
@@ -899,8 +1033,14 @@ impl dyn FrameworkVm + '_ {
     }
 
     fn window_has_decor_action_bar(&self) -> bool {
-        if let Some(cached) = self.framework().app.borrow().decor_action_bar {
-            return cached;
+        {
+            let app = self.framework().app.borrow();
+            if app.window_no_title {
+                return false;
+            }
+            if let Some(cached) = app.decor_action_bar {
+                return cached;
+            }
         }
         let Some(resources) = self.resources() else {
             return false;

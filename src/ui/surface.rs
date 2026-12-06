@@ -273,7 +273,7 @@ pub enum ActivityRuntimeCanvasOp {
         blend_mode: ActivityRuntimeCanvasBlendMode,
         color_filter: Option<ActivityRuntimeCanvasColorFilter>,
         alpha_mask: bool,
-        encoded_image: Option<Vec<u8>>,
+        encoded_image: Option<std::sync::Arc<Vec<u8>>>,
         ops: Vec<ActivityRuntimeCanvasOp>,
     },
     RenderNode {

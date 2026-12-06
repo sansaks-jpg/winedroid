@@ -520,6 +520,13 @@ fn park_nanos(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
     if nanos <= 0 {
         return Ok(Some(DexExecutionResult::Void));
     }
+    let current = call.vm().current_guest_thread();
+    if current_thread_is_main(&current) {
+        let pumped = call.vm().pump_pending_threads(call.depth())?;
+        if pumped {
+            return Ok(Some(DexExecutionResult::Void));
+        }
+    }
     Ok(Some(DexExecutionResult::Parked(
         DexParkedExecution::with_park_timeout(nanos),
     )))
@@ -548,6 +555,13 @@ fn park_nanos_with_blocker(call: &mut FrameworkCall<'_>) -> Result<Option<DexExe
     }
     if nanos <= 0 {
         return Ok(Some(DexExecutionResult::Void));
+    }
+    let current = call.vm().current_guest_thread();
+    if current_thread_is_main(&current) {
+        let pumped = call.vm().pump_pending_threads(call.depth())?;
+        if pumped {
+            return Ok(Some(DexExecutionResult::Void));
+        }
     }
     Ok(Some(DexExecutionResult::Parked(
         DexParkedExecution::with_park_timeout(nanos),

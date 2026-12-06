@@ -10,6 +10,7 @@ pub(in crate::dex_run) fn java_collection_interface_method(method: &DexMethodId)
             | "Ljava/util/ListIterator;"
             | "Ljava/util/Map;"
             | "Ljava/util/Set;"
+            | "Ljava/util/concurrent/ConcurrentMap;"
     )
 }
 

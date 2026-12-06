@@ -399,7 +399,10 @@ impl InspectionReport {
     }
 
     pub fn single_launch_activity(&self) -> Result<String> {
-        let activities = self.launchable_activities();
+        let mut activities = self.launchable_activities();
+        if activities.is_empty() {
+            activities = self.manifest.home_activities();
+        }
 
         if activities.is_empty() {
             return Err(WinedroidError::new(

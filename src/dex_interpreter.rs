@@ -424,6 +424,38 @@ impl DexParkedExecution {
     fn push_caller(&mut self, frame: DexParkedFrame) {
         self.steps.push(DexParkedStep::Frame(frame));
     }
+
+    // cite: art mark_sweep.cc#VisitRoots
+    pub(crate) fn visit_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        for step in &self.steps {
+            match step {
+                DexParkedStep::Frame(frame) => {
+                    frame.frame.visit_gc_refs(visit_obj, visit_ref);
+                    if let Some(pending) = &frame.pending_result {
+                        pending.visit_gc_refs(visit_obj, visit_ref);
+                    }
+                    if let Some(ex) = &frame.pending_exception {
+                        match ex {
+                            DexValue::Object(obj) => visit_obj(obj.id),
+                            DexValue::Reference(r) => visit_ref(r),
+                            _ => {}
+                        }
+                    }
+                }
+                DexParkedStep::ReplaceVoidWithValue(DexValue::Object(obj)) => {
+                    visit_obj(obj.id);
+                }
+                DexParkedStep::ReplaceVoidWithValue(DexValue::Reference(r)) => {
+                    visit_ref(r);
+                }
+                DexParkedStep::ReplaceVoidWithValue(_) | DexParkedStep::RuntimeAction(_) => {}
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -508,6 +540,10 @@ pub trait DexInvocationHandler {
 
     fn current_class_descriptor(&self) -> Option<&str> {
         None
+    }
+
+    fn should_preempt_cooperative_thread(&self) -> bool {
+        false
     }
 
     fn invoke_from_frame(
@@ -1022,6 +1058,27 @@ impl DexPendingResult {
         }
     }
 
+    pub(crate) fn visit_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        match self.value.tag {
+            RegTag::Object | RegTag::BoxedObject => visit_obj(self.value.word),
+            RegTag::Reference => {
+                if let Some(s) = lookup_interned_str_ref(self.value.word) {
+                    visit_ref(s);
+                }
+            }
+            RegTag::BoxedReference => {
+                if let Some(s) = &self.value.boxed {
+                    visit_ref(s);
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[inline]
     pub(crate) fn from_int(value: i32) -> Self {
         Self {
@@ -1420,6 +1477,32 @@ impl DexFrame {
     #[inline]
     fn boxed_slice_mut(&mut self) -> &mut [Option<DexStr>] {
         unsafe { std::slice::from_raw_parts_mut(self.boxed_ptr, usize::from(self.len)) }
+    }
+
+    pub(crate) fn visit_gc_refs(
+        &self,
+        visit_obj: &mut impl FnMut(u64),
+        visit_ref: &mut impl FnMut(&str),
+    ) {
+        let tags = self.tags_slice();
+        let words = self.words_slice();
+        let boxed = self.boxed_slice();
+        for i in 0..tags.len() {
+            match tags[i] {
+                RegTag::Object | RegTag::BoxedObject => visit_obj(words[i]),
+                RegTag::Reference => {
+                    if let Some(s) = lookup_interned_str_ref(words[i]) {
+                        visit_ref(s);
+                    }
+                }
+                RegTag::BoxedReference => {
+                    if let Some(Some(s)) = boxed.get(i) {
+                        visit_ref(s);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(crate) fn new(register_count: u16) -> Self {
@@ -2581,7 +2664,28 @@ fn continue_code(
         }
     }
 
+    thread_local! {
+        static COOPERATIVE_SLICE_STEPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
     loop {
+        let steps = COOPERATIVE_SLICE_STEPS.with(|c| {
+            let next = c.get().wrapping_add(1);
+            c.set(next);
+            next
+        });
+        if (steps & 0x3FF) == 0 && invocation_handler.should_preempt_cooperative_thread() {
+            let mut execution = DexParkedExecution::with_park_timeout(1_000_000);
+            execution.push_caller(DexParkedFrame::retry_instruction(
+                dex_file_index,
+                invocation_handler.current_class_descriptor().map(str::to_owned),
+                code,
+                &frame,
+                &pending_result,
+                &pending_exception,
+                pc,
+            ));
+            return Ok(DexExecutionResult::Parked(execution));
+        }
         let Some(instruction) = code.instructions.get(pc).copied() else {
             return Err(WinedroidError::new(
                 "DEX method reached the end of instructions without returning",

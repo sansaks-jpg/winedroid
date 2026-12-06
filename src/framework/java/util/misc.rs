@@ -120,6 +120,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()Ljava/lang/String;",
                 handler: locale_get_display_language,
             },
+            // cite: libcore Locale.java#getScript
+            MethodSpec {
+                name: "getScript",
+                proto: "()Ljava/lang/String;",
+                handler: locale_get_script,
+            },
         ],
     },
     FrameworkClassSpec {
@@ -465,4 +471,10 @@ fn noop_void(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>
 
 fn return_zero(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Int(0)))
+}
+
+fn locale_get_script(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Value(DexValue::String(
+        std::rc::Rc::from(""),
+    ))))
 }

@@ -259,14 +259,30 @@ pub(crate) fn expand_includes(
             }
             _ => resolve_layout_resource(resources, layout_id, theme.config)?,
         };
-        return load_layout_tree(
+        let mut included = load_layout_tree(
             apk,
             resources,
             &resource,
             theme,
             depth + 1,
             active_resources,
-        );
+        )?;
+        // cite: frameworks-base LayoutInflater.java#parseInclude
+        for attr in node.attributes {
+            if attr.name == "layout" {
+                continue;
+            }
+            if let Some(existing) = included
+                .attributes
+                .iter_mut()
+                .find(|existing| existing.name == attr.name)
+            {
+                *existing = attr;
+            } else {
+                included.attributes.push(attr);
+            }
+        }
+        return Ok(included);
     }
 
     let mut expanded_children = Vec::with_capacity(node.children.len());

@@ -495,7 +495,7 @@ fn dispatch_pointer_down(
         "input",
         format!("dispatch pointer down action={action} x={screen_x:.1} y={screen_y:.1}"),
     );
-    let handled = dispatch_view_touch_event(vm, &root_view, &motion, depth)?;
+    let handled = dispatch_root_touch_event(vm, &root_view, &motion, true, depth)?;
     Ok(InputDispatchOutcome {
         handled: i32::from(handled != 0 || outside_handled != 0),
         cursor: vm.framework().input.borrow().active_cursor,
@@ -566,7 +566,7 @@ fn dispatch_pointer_move(
             pointers,
         },
     );
-    let handled = dispatch_view_touch_event(vm, &root_view, &motion, depth)?;
+    let handled = dispatch_root_touch_event(vm, &root_view, &motion, true, depth)?;
     Ok(InputDispatchOutcome {
         handled,
         cursor: vm.framework().input.borrow().active_cursor,
@@ -644,7 +644,7 @@ fn dispatch_pointer_up(
             pointers,
         },
     );
-    let handled = dispatch_view_touch_event(vm, &root_view, &motion, depth)?;
+    let handled = dispatch_root_touch_event(vm, &root_view, &motion, true, depth)?;
     let _ = is_final;
     Ok(InputDispatchOutcome {
         handled,
@@ -699,7 +699,7 @@ fn dispatch_pointer_cancel(
             pointers,
         },
     );
-    let handled = dispatch_view_touch_event(vm, &root_view, &motion, depth)?;
+    let handled = dispatch_root_touch_event(vm, &root_view, &motion, true, depth)?;
     Ok(InputDispatchOutcome {
         handled,
         cursor: vm.framework().input.borrow().active_cursor,
@@ -1060,14 +1060,50 @@ fn resolve_dispatch_root(vm: &dyn FrameworkVm, preferred: Option<DexValue>) -> O
             return Some(view);
         }
     }
-    let root = vm
+    if let Some(root) = vm
         .framework()
         .view
         .borrow()
         .runtime_view_roots
         .last()
-        .cloned()?;
-    crate::framework::android::view::impls::helpers::runtime_view_root_value(&root)
+        .cloned()
+    {
+        if let Some(v) = crate::framework::android::view::impls::helpers::runtime_view_root_value(&root) {
+            return Some(v);
+        }
+    }
+    Some(crate::framework::android::view::impls::helpers::decor_view_reference())
+}
+
+// cite: frameworks-base PhoneWindow.java#getDecorView
+// cite: frameworks-base DecorView.java#dispatchTouchEvent
+pub(crate) fn dispatch_root_touch_event(
+    vm: &dyn FrameworkVm,
+    root_view: &DexValue,
+    event: &DexValue,
+    allow_decor_fallback: bool,
+    depth: usize,
+) -> Result<i32> {
+    let handled = dispatch_view_touch_event(vm, root_view, event, depth)?;
+    if handled != 0
+        || !allow_decor_fallback
+        || crate::framework::android::view::impls::helpers::is_decor_view(root_view)
+    {
+        return Ok(handled);
+    }
+    let decor = crate::framework::android::view::impls::helpers::decor_view_reference();
+    if execute_view_motion_listener(
+        vm,
+        &decor,
+        &view_field("onTouchListener", "Landroid/view/View$OnTouchListener;"),
+        "onTouch",
+        event,
+        depth,
+    )? != 0
+    {
+        return Ok(1);
+    }
+    Ok(0)
 }
 
 // cite: frameworks-base View.java#onResolvePointerIcon

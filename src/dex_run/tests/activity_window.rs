@@ -2215,3 +2215,89 @@ fn display_and_window_metrics_share_configured_non_default_dimensions() {
         );
     }
 }
+
+// cite: frameworks-base Display.java#getMetrics, getCurrentSizeRange
+#[test]
+fn display_get_metrics_and_current_size_range_populate_configured_dimensions() {
+    let config = WinedroidConfig::with_display_size(480, 854);
+    let program = DexProgram::with_config(Vec::new(), config);
+    let display = DexValue::Reference(std::rc::Rc::from("Landroid/view/Display;.bootstrap"));
+    let metrics = program.allocate_object("Landroid/util/DisplayMetrics;".to_owned());
+    let out_smallest = program.allocate_object("Landroid/graphics/Point;".to_owned());
+    let out_largest = program.allocate_object("Landroid/graphics/Point;".to_owned());
+
+    let get_metrics = DexMethodId {
+        class_descriptor: "Landroid/view/Display;".to_owned(),
+        name: "getMetrics".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec!["Landroid/util/DisplayMetrics;".to_owned()],
+        },
+    };
+    let get_current_size_range = DexMethodId {
+        class_descriptor: "Landroid/view/Display;".to_owned(),
+        name: "getCurrentSizeRange".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "VLL".to_owned(),
+            return_type: "V".to_owned(),
+            parameters: vec![
+                "Landroid/graphics/Point;".to_owned(),
+                "Landroid/graphics/Point;".to_owned(),
+            ],
+        },
+    };
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_metrics,
+            Some(&test_invocation(vec![display.clone(), metrics.clone()]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    let metric_field = |name: &str, ty: &str| DexFieldId {
+        class_descriptor: "Landroid/util/DisplayMetrics;".to_owned(),
+        type_descriptor: ty.to_owned(),
+        name: name.to_owned(),
+    };
+    assert_eq!(
+        program.read_stored_instance_field(&metrics, &metric_field("widthPixels", "I")),
+        Some(DexValue::Int(480))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&metrics, &metric_field("heightPixels", "I")),
+        Some(DexValue::Int(854))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&metrics, &metric_field("densityDpi", "I")),
+        Some(DexValue::Int(160))
+    );
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &get_current_size_range,
+            Some(&test_invocation(vec![
+                display,
+                out_smallest.clone(),
+                out_largest.clone(),
+            ]))
+        ),
+        Some(DexExecutionResult::Void)
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&out_smallest, &point_int_field("x")),
+        Some(DexValue::Int(480))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&out_smallest, &point_int_field("y")),
+        Some(DexValue::Int(480))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&out_largest, &point_int_field("x")),
+        Some(DexValue::Int(854))
+    );
+    assert_eq!(
+        program.read_stored_instance_field(&out_largest, &point_int_field("y")),
+        Some(DexValue::Int(854))
+    );
+}

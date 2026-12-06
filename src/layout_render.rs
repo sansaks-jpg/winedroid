@@ -101,7 +101,7 @@ pub struct LayoutFrame {
 }
 
 mod content;
-mod drawable;
+pub(crate) mod drawable;
 mod measure;
 mod projection;
 mod resource;
@@ -149,6 +149,7 @@ pub(crate) mod tests {
             action_bar_overflow_open: false,
             action_bar_present: false,
             action_bar_home_as_up: false,
+            window_no_title: false,
             options_menu: Vec::new(),
         };
 

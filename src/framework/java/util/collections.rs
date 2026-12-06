@@ -774,6 +774,12 @@ const VECTOR_METHODS: &[MethodSpec] = &[
         proto: "(ILjava/lang/Object;)V",
         handler: list_add_at,
     },
+    // cite: libcore Vector.java#addAll
+    MethodSpec {
+        name: "addAll",
+        proto: "(Ljava/util/Collection;)Z",
+        handler: set_add_all,
+    },
     MethodSpec {
         name: "addElement",
         proto: "(Ljava/lang/Object;)V",
@@ -1216,6 +1222,44 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
         instance_fields: &[],
         methods: VECTOR_METHODS,
     },
+    // cite: libcore Stack.java#Stack, push, pop, peek, empty
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/Stack;",
+        superclass: Some("Ljava/util/Vector;"),
+        interfaces: &[],
+        modifiers: ACC_PUBLIC,
+        new_instance: Some(FrameworkNewInstanceKind::PublicZeroArgumentConstructor),
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: init_empty_list,
+            },
+            MethodSpec {
+                name: "push",
+                proto: "(Ljava/lang/Object;)Ljava/lang/Object;",
+                handler: stack_push,
+            },
+            MethodSpec {
+                name: "pop",
+                proto: "()Ljava/lang/Object;",
+                handler: stack_pop,
+            },
+            MethodSpec {
+                name: "peek",
+                proto: "()Ljava/lang/Object;",
+                handler: deque_get_last,
+            },
+            MethodSpec {
+                name: "empty",
+                proto: "()Z",
+                handler: list_is_empty,
+            },
+        ],
+    },
     FrameworkClassSpec {
         descriptor: "Ljava/util/AbstractSequentialList;",
         superclass: Some("Ljava/util/AbstractList;"),
@@ -1420,6 +1464,16 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 name: "iterator",
                 proto: "()Ljava/util/Iterator;",
                 handler: list_iterator,
+            },
+            MethodSpec {
+                name: "clear",
+                proto: "()V",
+                handler: list_clear,
+            },
+            MethodSpec {
+                name: "remove",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: collection_remove,
             },
         ],
     },
@@ -2285,6 +2339,41 @@ fn deque_remove_last(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecution
         Some(item) => Ok(Some(DexExecutionResult::Value(item))),
         None => {
             let ex = call.alloc_object("Ljava/util/NoSuchElementException;");
+            Ok(Some(DexExecutionResult::Throw(ex)))
+        }
+    }
+}
+
+// cite: libcore Stack.java#push
+fn stack_push(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, item]) = call.args() else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let item = item.clone();
+    call.collections_mut()
+        .list_entries
+        .entry(key)
+        .or_default()
+        .push(item.clone());
+    Ok(Some(DexExecutionResult::Value(item)))
+}
+
+// cite: libcore Stack.java#pop
+fn stack_pop(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let key = call.value_identity_key(receiver);
+    let popped = call
+        .collections_mut()
+        .list_entries
+        .get_mut(&key)
+        .and_then(|list| list.pop());
+    match popped {
+        Some(value) => Ok(Some(DexExecutionResult::Value(value))),
+        None => {
+            let ex = call.alloc_object("Ljava/util/EmptyStackException;");
             Ok(Some(DexExecutionResult::Throw(ex)))
         }
     }

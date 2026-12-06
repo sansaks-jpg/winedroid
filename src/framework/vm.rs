@@ -68,6 +68,7 @@ pub(crate) trait FrameworkVm {
 
     fn next_object_id_peek(&self) -> u64;
     fn alloc_object_id(&self) -> u64;
+    fn set_min_recyclable_object_id(&self, min_id: u64);
     fn allocate_object(&self, class_descriptor: String) -> DexValue;
     fn allocate_array(&self, class_descriptor: String, size: i32) -> Option<DexValue>;
     fn allocate_filled_array(&self, class_descriptor: String, values: Vec<DexValue>) -> DexValue;
@@ -269,6 +270,11 @@ pub(crate) trait FrameworkVm {
     fn enum_name(&self, invocation: &DexInvocation) -> Option<String>;
     fn clone_array_object(&self, invocation: &DexInvocation) -> Option<DexValue>;
     fn future_task_get(
+        &self,
+        invocation: &DexInvocation,
+        depth: usize,
+    ) -> Result<DexExecutionResult>;
+    fn future_task_run_inline(
         &self,
         invocation: &DexInvocation,
         depth: usize,

@@ -259,6 +259,23 @@ impl dyn FrameworkVm + '_ {
         Ok(Some(i32::from(value)))
     }
 
+    // cite: frameworks-base Resources.java#getInteger
+    pub(crate) fn resources_get_integer(&self, invocation: &DexInvocation) -> Result<Option<i32>> {
+        let Some(resource_id) = resources_int_resource_id(invocation) else {
+            return Ok(None);
+        };
+
+        if resource_id <= 0 {
+            return Err(invalid_resource_id_error("integer", resource_id));
+        }
+
+        let value = self
+            .resolve_integer_resource(resource_id as u32)?
+            .ok_or_else(|| resource_type_error("integer", resource_id as u32))?;
+
+        Ok(Some(value))
+    }
+
     pub(crate) fn resources_get_color(
         &self,
         invocation: &DexInvocation,
@@ -1343,6 +1360,37 @@ impl dyn FrameworkVm + '_ {
         }
     }
 
+    // cite: frameworks-base Resources.java#getInteger
+    pub(crate) fn resolve_integer_resource(&self, resource_id: u32) -> Result<Option<i32>> {
+        let Some(value) = self.resolve_resource_primitive_references(resource_id, None)? else {
+            return Ok(None);
+        };
+
+        match value {
+            resource_table::ResourcePrimitive::Integer(value) => Ok(Some(value)),
+            resource_table::ResourcePrimitive::Hex(value) => Ok(Some(value as i32)),
+            resource_table::ResourcePrimitive::Color(value) => Ok(Some(value as i32)),
+            resource_table::ResourcePrimitive::Boolean(value) => Ok(Some(i32::from(value))),
+            resource_table::ResourcePrimitive::Unknown { data_type, data }
+                if (0x10..=0x1f).contains(&data_type) =>
+            {
+                Ok(Some(data as i32))
+            }
+            resource_table::ResourcePrimitive::Reference(0) => Ok(None),
+            resource_table::ResourcePrimitive::Reference(next_resource_id) => Err(
+                unresolved_terminal_reference_error(resource_id, next_resource_id),
+            ),
+            resource_table::ResourcePrimitive::String(_)
+            | resource_table::ResourcePrimitive::Attribute(_)
+            | resource_table::ResourcePrimitive::Float(_)
+            | resource_table::ResourcePrimitive::Dimension(_)
+            | resource_table::ResourcePrimitive::Fraction(_)
+            | resource_table::ResourcePrimitive::Array(_)
+            | resource_table::ResourcePrimitive::Bag(_)
+            | resource_table::ResourcePrimitive::Unknown { .. } => Ok(None),
+        }
+    }
+
     pub(crate) fn resolve_color_resource(
         &self,
         resource_id: u32,
@@ -2132,6 +2180,7 @@ impl dyn FrameworkVm + '_ {
             "shape" => Some("Landroid/graphics/drawable/GradientDrawable;"),
             "selector" => Some("Landroid/graphics/drawable/StateListDrawable;"),
             "layer-list" => Some("Landroid/graphics/drawable/LayerDrawable;"),
+            "transition" => Some("Landroid/graphics/drawable/TransitionDrawable;"),
             "ripple" => Some("Landroid/graphics/drawable/RippleDrawable;"),
             "color" => Some("Landroid/graphics/drawable/ColorDrawable;"),
             "inset" => Some("Landroid/graphics/drawable/InsetDrawable;"),
@@ -2201,7 +2250,7 @@ impl dyn FrameworkVm + '_ {
             .graphics
             .borrow_mut()
             .bitmap_encoded_images
-            .insert(map_identity_key(&bitmap), bytes);
+            .insert(map_identity_key(&bitmap), std::sync::Arc::new(bytes));
 
         Some(drawable)
     }
@@ -2678,17 +2727,33 @@ pub(crate) fn context_system_service_by_class(invocation: &DexInvocation) -> Opt
 fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str> {
     match service_name {
         "accessibility" => Some("Landroid/view/accessibility/AccessibilityManager;"),
+        "account" => Some("Landroid/accounts/AccountManager;"),
+        "activity" => Some("Landroid/app/ActivityManager;"),
+        "alarm" => Some("Landroid/app/AlarmManager;"),
+        "appops" => Some("Landroid/app/AppOpsManager;"),
+        "appwidget" => Some("Landroid/appwidget/AppWidgetManager;"),
         "audio" => Some("Landroid/media/AudioManager;"),
         "autofill" => Some("Landroid/view/autofill/AutofillManager;"),
         "clipboard" => Some("Landroid/content/ClipboardManager;"),
         "connectivity" => Some("Landroid/net/ConnectivityManager;"),
+        "download" => Some("Landroid/app/DownloadManager;"),
         "input_method" => Some("Landroid/view/inputmethod/InputMethodManager;"),
+        "keyguard" => Some("Landroid/app/KeyguardManager;"),
+        "launcherapps" => Some("Landroid/content/pm/LauncherApps;"),
         "layout_inflater" => Some("Landroid/view/LayoutInflater;"),
+        "location" => Some("Landroid/location/LocationManager;"),
+        "notification" => Some("Landroid/app/NotificationManager;"),
         "phone" => Some("Landroid/telephony/TelephonyManager;"),
         "power" => Some("Landroid/os/PowerManager;"),
+        "search" => Some("Landroid/app/SearchManager;"),
         "sensor" => Some("Landroid/hardware/SensorManager;"),
+        "shortcut" => Some("Landroid/content/pm/ShortcutManager;"),
+        "uimode" => Some("Landroid/app/UiModeManager;"),
         "user" => Some("Landroid/os/UserManager;"),
+        "vibrator" => Some("Landroid/os/Vibrator;"),
         "vibrator_manager" => Some("Landroid/os/SystemVibratorManager;"),
+        "wallpaper" => Some("Landroid/app/WallpaperManager;"),
+        "wifi" => Some("Landroid/net/wifi/WifiManager;"),
         "window" => Some("Landroid/view/WindowManagerImpl;"),
         _ => None,
     }
@@ -2698,6 +2763,8 @@ fn system_service_runtime_descriptor(service_name: &str) -> Option<&'static str>
 // cite: frameworks-base Context.java#AUDIO_SERVICE, CLIPBOARD_SERVICE, CONNECTIVITY_SERVICE, SENSOR_SERVICE, TELEPHONY_SERVICE, VIBRATOR_SERVICE, VIBRATOR_MANAGER_SERVICE
 fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str> {
     match class_descriptor {
+        "Landroid/app/AlarmManager;" => Some("alarm"),
+        "Landroid/appwidget/AppWidgetManager;" => Some("appwidget"),
         "Landroid/media/AudioManager;" => Some("audio"),
         "Landroid/content/ClipboardManager;" | "Landroid/text/ClipboardManager;" => {
             Some("clipboard")
@@ -2705,13 +2772,17 @@ fn system_service_name_for_class(class_descriptor: &str) -> Option<&'static str>
         "Landroid/net/ConnectivityManager;" => Some("connectivity"),
         "Landroid/view/autofill/AutofillManager;" => Some("autofill"),
         "Landroid/view/inputmethod/InputMethodManager;" => Some("input_method"),
+        "Landroid/content/pm/LauncherApps;" => Some("launcherapps"),
         "Landroid/view/LayoutInflater;" => Some("layout_inflater"),
         "Landroid/telephony/TelephonyManager;" => Some("phone"),
         "Landroid/os/PowerManager;" => Some("power"),
+        "Landroid/app/SearchManager;" => Some("search"),
         "Landroid/hardware/SensorManager;" => Some("sensor"),
+        "Landroid/content/pm/ShortcutManager;" => Some("shortcut"),
         "Landroid/os/UserManager;" => Some("user"),
         "Landroid/os/Vibrator;" => Some("vibrator"),
         "Landroid/os/VibratorManager;" => Some("vibrator_manager"),
+        "Landroid/app/WallpaperManager;" => Some("wallpaper"),
         "Landroid/view/WindowManager;" => Some("window"),
         _ => None,
     }

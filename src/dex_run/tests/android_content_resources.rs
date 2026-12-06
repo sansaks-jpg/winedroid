@@ -2173,6 +2173,77 @@ fn builtin_xml_pull_parser_iterates_events() {
 }
 
 #[test]
+fn xml_resource_parser_dispatches_super_interface_xml_pull_parser_methods() {
+    // cite: art class.cc#FindInterfaceMethod
+    // cite: frameworks-base XmlResourceParser.java#XmlResourceParser
+    let program = DexProgram::new(Vec::new());
+    let parser = xml_resource_parser_reference(2131624226);
+    let parser_key = map_identity_key(&parser);
+    program
+        .runtime
+        .framework
+        .resources
+        .borrow_mut()
+        .xml_parsers
+        .insert(
+            parser_key,
+            XmlParserState {
+                resource_id: 2131624226,
+                events: vec![
+                    XmlEvent::Start(binary_xml::XmlStartElement {
+                        name: "profiles".to_owned(),
+                        namespace: None,
+                        attributes: Vec::new(),
+                    }),
+                    XmlEvent::End(binary_xml::XmlEndElement {
+                        name: "profiles".to_owned(),
+                        namespace: None,
+                    }),
+                ],
+                position: XmlParserPosition::StartDocument,
+                closed: false,
+            },
+        );
+    let next = DexMethodId {
+        class_descriptor: "Landroid/content/res/XmlResourceParser;".to_owned(),
+        name: "next".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let get_depth = DexMethodId {
+        class_descriptor: "Landroid/content/res/XmlResourceParser;".to_owned(),
+        name: "getDepth".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "I".to_owned(),
+            return_type: "I".to_owned(),
+            parameters: Vec::new(),
+        },
+    };
+    let mut invocation = test_invocation(vec![parser]);
+    invocation.kind = crate::dex_interpreter::DexInvokeKind::Interface;
+
+    assert_eq!(
+        program.invoke_builtin_method_in_hierarchy(&next, &invocation),
+        Some(DexExecutionResult::Int(XML_PULL_START_TAG))
+    );
+    assert_eq!(
+        program.invoke_builtin_method_in_hierarchy(&get_depth, &invocation),
+        Some(DexExecutionResult::Int(1))
+    );
+    assert_eq!(
+        program.invoke_builtin_method_in_hierarchy(&next, &invocation),
+        Some(DexExecutionResult::Int(XML_PULL_END_TAG))
+    );
+    assert_eq!(
+        program.invoke_builtin_method_in_hierarchy(&next, &invocation),
+        Some(DexExecutionResult::Int(XML_PULL_END_DOCUMENT))
+    );
+}
+
+#[test]
 fn runtime_menu_items_parse_visible_enabled_titles_and_ids() {
     let events = vec![
         XmlEvent::Start(binary_xml::XmlStartElement {

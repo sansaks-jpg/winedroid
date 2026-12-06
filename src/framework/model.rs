@@ -62,6 +62,7 @@ pub struct DexViewSnapshot {
     pub action_bar_overflow_open: bool,
     pub action_bar_present: bool,
     pub action_bar_home_as_up: bool,
+    pub window_no_title: bool,
     pub options_menu: Vec<DexMenuItem>,
 }
 

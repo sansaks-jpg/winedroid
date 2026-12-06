@@ -30,8 +30,17 @@ pub fn run() -> Result<()> {
 
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        return Err(WinedroidError::new(usage(&program)));
+        return launch::launch_home();
     };
+
+    if command == OsStr::new("--help") || command == OsStr::new("-h") {
+        println!("{}", usage(&program));
+        return Ok(());
+    }
+
+    if command == OsStr::new("launcher") || command == OsStr::new("home") {
+        return run_launcher(&program, args.collect());
+    }
 
     if command == OsStr::new("inspect") {
         return run_inspect(&program, args.collect());
@@ -229,6 +238,17 @@ fn single_package_argument<'a>(
         .ok_or_else(|| WinedroidError::new(format!("{command} package name is not valid UTF-8")))
 }
 
+fn run_launcher(program: &OsStr, args: Vec<OsString>) -> Result<()> {
+    if !args.is_empty() {
+        return Err(WinedroidError::new(format!(
+            "launcher expects no arguments\n\n{}",
+            usage(program)
+        )));
+    }
+
+    launch::launch_home()
+}
+
 fn run_launch(program: &OsStr, apk_path: OsString, args: Vec<OsString>) -> Result<()> {
     if !args.is_empty() {
         return Err(WinedroidError::new(format!(
@@ -247,6 +267,6 @@ fn usage(program: &OsStr) -> String {
         .unwrap_or("winedroid");
 
     format!(
-        "usage: {program_name} [--verbose] [--trace categories] inspect <apk>\n       {program_name} [--verbose] [--trace categories] dex-run <apk> <class> <method>\n       {program_name} [--verbose] [--trace categories] install <apk>\n       {program_name} [--verbose] [--trace categories] list\n       {program_name} [--verbose] [--trace categories] launch <package>\n       {program_name} [--verbose] [--trace categories] uninstall <package>\n       {program_name} [--verbose] [--trace categories] <apk>"
+        "usage: {program_name} [--verbose] [--trace categories] [launcher]\n       {program_name} [--verbose] [--trace categories] inspect <apk>\n       {program_name} [--verbose] [--trace categories] dex-run <apk> <class> <method>\n       {program_name} [--verbose] [--trace categories] install <apk>\n       {program_name} [--verbose] [--trace categories] list\n       {program_name} [--verbose] [--trace categories] launch <package>\n       {program_name} [--verbose] [--trace categories] uninstall <package>\n       {program_name} [--verbose] [--trace categories] <apk>"
     )
 }

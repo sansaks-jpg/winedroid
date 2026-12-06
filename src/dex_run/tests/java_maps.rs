@@ -963,3 +963,142 @@ fn builtin_collections_empty_map_returns_empty_map() {
         Some(DexExecutionResult::Int(0))
     );
 }
+
+// cite: libcore HashMap.java#getNode, putVal
+#[test]
+fn libcore_hash_map_does_not_collide_two_field_class_keys() {
+    let program = DexProgram::new(Vec::new());
+    let get = DexMethodId {
+        class_descriptor: "Ljava/util/Map;".to_owned(),
+        name: "get".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/lang/Object;".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    let put = DexMethodId {
+        class_descriptor: "Ljava/util/Map;".to_owned(),
+        name: "put".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLL".to_owned(),
+            return_type: "Ljava/lang/Object;".to_owned(),
+            parameters: vec![
+                "Ljava/lang/Object;".to_owned(),
+                "Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    let contains_key = DexMethodId {
+        class_descriptor: "Ljava/util/Map;".to_owned(),
+        name: "containsKey".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "ZL".to_owned(),
+            return_type: "Z".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    let field_a = DexFieldId {
+        class_descriptor: "LQualified;".to_owned(),
+        type_descriptor: "Ljava/lang/Class;".to_owned(),
+        name: "a".to_owned(),
+    };
+    let field_b = DexFieldId {
+        class_descriptor: "LQualified;".to_owned(),
+        type_descriptor: "Ljava/lang/Class;".to_owned(),
+        name: "b".to_owned(),
+    };
+    let map = DexValue::Reference(std::rc::Rc::from("map"));
+    let first_key = program.allocate_object("LQualified;".to_owned());
+    let second_key = program.allocate_object("LQualified;".to_owned());
+    let qualifier_class = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Class;:LQualifier;"));
+    let first_type = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Class;:LServiceA;"));
+    let second_type = DexValue::Reference(std::rc::Rc::from("Ljava/lang/Class;:LServiceB;"));
+    let value = DexValue::Reference(std::rc::Rc::from("value"));
+
+    assert!(program.write_stored_instance_field(&first_key, &field_a, qualifier_class.clone()));
+    assert!(program.write_stored_instance_field(&first_key, &field_b, first_type));
+    assert!(program.write_stored_instance_field(&second_key, &field_a, qualifier_class));
+    assert!(program.write_stored_instance_field(&second_key, &field_b, second_type));
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &put,
+            Some(&test_invocation(vec![
+                map.clone(),
+                first_key.clone(),
+                value.clone()
+            ])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &contains_key,
+            Some(&test_invocation(vec![map.clone(), second_key.clone()])),
+        ),
+        Some(DexExecutionResult::Int(0))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get, Some(&test_invocation(vec![map.clone(), second_key]))),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get, Some(&test_invocation(vec![map, first_key]))),
+        Some(DexExecutionResult::Value(value))
+    );
+}
+
+// cite: libcore ConcurrentHashMap.java#putIfAbsent
+#[test]
+fn libcore_concurrent_map_put_if_absent_preserves_existing_value() {
+    let program = DexProgram::new(Vec::new());
+    let put_if_absent = DexMethodId {
+        class_descriptor: "Ljava/util/concurrent/ConcurrentMap;".to_owned(),
+        name: "putIfAbsent".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LLL".to_owned(),
+            return_type: "Ljava/lang/Object;".to_owned(),
+            parameters: vec![
+                "Ljava/lang/Object;".to_owned(),
+                "Ljava/lang/Object;".to_owned(),
+            ],
+        },
+    };
+    let get = DexMethodId {
+        class_descriptor: "Ljava/util/Map;".to_owned(),
+        name: "get".to_owned(),
+        proto: crate::dex::DexProto {
+            shorty: "LL".to_owned(),
+            return_type: "Ljava/lang/Object;".to_owned(),
+            parameters: vec!["Ljava/lang/Object;".to_owned()],
+        },
+    };
+    let map = program.allocate_object("Ljava/util/concurrent/ConcurrentHashMap;".to_owned());
+    let key = DexValue::String(std::rc::Rc::from("schema"));
+    let first = DexValue::Reference(std::rc::Rc::from("LSchema;:v1"));
+    let second = DexValue::Reference(std::rc::Rc::from("LSchema;:v2"));
+
+    assert_eq!(
+        program.invoke_builtin_method(
+            &put_if_absent,
+            Some(&test_invocation(vec![
+                map.clone(),
+                key.clone(),
+                first.clone()
+            ])),
+        ),
+        Some(DexExecutionResult::Value(DexValue::Null))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(
+            &put_if_absent,
+            Some(&test_invocation(vec![map.clone(), key.clone(), second])),
+        ),
+        Some(DexExecutionResult::Value(first.clone()))
+    );
+    assert_eq!(
+        program.invoke_builtin_method(&get, Some(&test_invocation(vec![map, key]))),
+        Some(DexExecutionResult::Value(first))
+    );
+}

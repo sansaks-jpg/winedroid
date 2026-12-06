@@ -1420,7 +1420,23 @@ pub(crate) fn gravity_centers_vertically(value: i32) -> bool {
 }
 
 pub(crate) fn is_node_visible(node: &ViewNode) -> bool {
-    node_visibility(node).unwrap_or(ANDROID_VIEW_VISIBLE) == ANDROID_VIEW_VISIBLE
+    if node_visibility(node).unwrap_or(ANDROID_VIEW_VISIBLE) != ANDROID_VIEW_VISIBLE {
+        return false;
+    }
+    // cite: frameworks-base View.java#setAlpha
+    if let Some(attr) = node.attributes.iter().find(|attr| attr.name == "alpha") {
+        let alpha = match attr.typed_value {
+            XmlValue::Float(v) => Some(f32::from_bits(v)),
+            XmlValue::Integer(v) => Some(v as f32),
+            _ => attr.value.parse::<f32>().ok(),
+        };
+        if let Some(v) = alpha {
+            if v <= 0.0 {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub(crate) fn node_visibility(node: &ViewNode) -> Option<i32> {

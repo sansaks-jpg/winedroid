@@ -483,10 +483,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()I",
                 handler: return_zero,
             },
+            // cite: frameworks-base Display.java#getRefreshRate
             MethodSpec {
                 name: "getRefreshRate",
                 proto: "()F",
                 handler: display_get_refresh_rate,
+            },
+            // cite: frameworks-base Display.java#getMetrics, getRealMetrics, getCurrentSizeRange
+            MethodSpec {
+                name: "getMetrics",
+                proto: "(Landroid/util/DisplayMetrics;)V",
+                handler: display_get_metrics,
+            },
+            MethodSpec {
+                name: "getRealMetrics",
+                proto: "(Landroid/util/DisplayMetrics;)V",
+                handler: display_get_metrics,
+            },
+            MethodSpec {
+                name: "getCurrentSizeRange",
+                proto: "(Landroid/graphics/Point;Landroid/graphics/Point;)V",
+                handler: display_get_current_size_range,
             },
         ],
     },
@@ -584,19 +601,29 @@ fn window_request_feature(call: &mut FrameworkCall<'_>) -> Result<Option<DexExec
     let Some(args) = call.args() else {
         return Ok(None);
     };
-    let Some(receiver) = args.first() else {
+    let Some(receiver) = args.first().cloned() else {
         return Ok(None);
     };
     let Some(DexValue::Int(feature_id)) = args.get(1) else {
         return Ok(None);
     };
+    let feature_id = *feature_id;
+    let is_dialog = matches!(
+        &receiver,
+        DexValue::Reference(raw) if raw.starts_with("Landroid/view/Window;:dialog:")
+    );
+    if feature_id == 1 && !is_dialog {
+        let mut app = call.app_mut();
+        app.window_no_title = true;
+        app.decor_action_bar = Some(false);
+    }
     let field = window_features_field();
-    let existing = match call.read_field(receiver, &field) {
+    let existing = match call.read_field(&receiver, &field) {
         Some(DexValue::Int(bits)) => bits,
         _ => (1 << 0) | (1 << 6),
     };
-    let flag = 1i32.checked_shl(*feature_id as u32).unwrap_or(0);
-    call.write_field(receiver, &field, DexValue::Int(existing | flag));
+    let flag = 1i32.checked_shl(feature_id as u32).unwrap_or(0);
+    call.write_field(&receiver, &field, DexValue::Int(existing | flag));
     Ok(Some(DexExecutionResult::Int(1)))
 }
 
@@ -1490,4 +1517,77 @@ fn display_get_height(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutio
 
 fn display_get_refresh_rate(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Float(60.0))))
+}
+
+// cite: frameworks-base Display.java#getMetrics, getRealMetrics
+// cite: frameworks-base DisplayInfo.java#getAppMetrics, getMetricsWithSize
+fn display_get_metrics(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 2 || !call.value_is_object_like(&args[1]) {
+        return Ok(None);
+    }
+    let metrics = args[1].clone();
+    let size = call.display_size();
+    let metric_field = |name: &str, ty: &str| DexFieldId {
+        class_descriptor: "Landroid/util/DisplayMetrics;".to_owned(),
+        type_descriptor: ty.to_owned(),
+        name: name.to_owned(),
+    };
+    for (name, ty, value) in [
+        ("widthPixels", "I", DexValue::Int(size.width_i32())),
+        ("noncompatWidthPixels", "I", DexValue::Int(size.width_i32())),
+        ("heightPixels", "I", DexValue::Int(size.height_i32())),
+        ("noncompatHeightPixels", "I", DexValue::Int(size.height_i32())),
+        ("density", "F", DexValue::Float(1.0)),
+        ("scaledDensity", "F", DexValue::Float(1.0)),
+        ("noncompatDensity", "F", DexValue::Float(1.0)),
+        ("noncompatScaledDensity", "F", DexValue::Float(1.0)),
+        ("densityDpi", "I", DexValue::Int(160)),
+        ("noncompatDensityDpi", "I", DexValue::Int(160)),
+        ("xdpi", "F", DexValue::Float(160.0)),
+        ("ydpi", "F", DexValue::Float(160.0)),
+        ("noncompatXdpi", "F", DexValue::Float(160.0)),
+        ("noncompatYdpi", "F", DexValue::Float(160.0)),
+    ] {
+        if !call.write_field(&metrics, &metric_field(name, ty), value) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Display.java#getCurrentSizeRange
+fn display_get_current_size_range(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(args) = call.args() else {
+        return Ok(None);
+    };
+    if args.len() != 3
+        || !call.value_is_object_like(&args[1])
+        || !call.value_is_object_like(&args[2])
+    {
+        return Ok(None);
+    }
+    let out_smallest = args[1].clone();
+    let out_largest = args[2].clone();
+    let size = call.display_size();
+    let short_side = size.width_i32().min(size.height_i32());
+    let long_side = size.width_i32().max(size.height_i32());
+    let point_field = |name: &str| DexFieldId {
+        class_descriptor: "Landroid/graphics/Point;".to_owned(),
+        type_descriptor: "I".to_owned(),
+        name: name.to_owned(),
+    };
+    for (target, x, y) in [
+        (&out_smallest, short_side, short_side),
+        (&out_largest, long_side, long_side),
+    ] {
+        if !call.write_field(target, &point_field("x"), DexValue::Int(x))
+            || !call.write_field(target, &point_field("y"), DexValue::Int(y))
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(DexExecutionResult::Void))
 }

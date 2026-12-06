@@ -43,6 +43,12 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/Bitmap;)V",
                 handler: init_with_bitmap,
             },
+            // cite: frameworks-base Canvas.java#setBitmap
+            MethodSpec {
+                name: "setBitmap",
+                proto: "(Landroid/graphics/Bitmap;)V",
+                handler: set_bitmap,
+            },
             // cite: frameworks-base Canvas.java#translate
             MethodSpec {
                 name: "translate",
@@ -55,17 +61,32 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(FF)V",
                 handler: scale,
             },
+            MethodSpec {
+                name: "scale",
+                proto: "(FFFF)V",
+                handler: scale_pivot,
+            },
             // cite: frameworks-base Canvas.java#rotate
             MethodSpec {
                 name: "rotate",
                 proto: "(F)V",
                 handler: rotate,
             },
+            MethodSpec {
+                name: "rotate",
+                proto: "(FFF)V",
+                handler: rotate_pivot,
+            },
             // cite: frameworks-base Canvas.java#save
             MethodSpec {
                 name: "save",
                 proto: "()I",
                 handler: save,
+            },
+            MethodSpec {
+                name: "save",
+                proto: "(I)I",
+                handler: save_flags,
             },
             // cite: frameworks-base Canvas.java#saveLayer
             MethodSpec {
@@ -111,17 +132,63 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "()V",
                 handler: disable_z,
             },
-            // cite: frameworks-base Canvas.java#concat
+            // cite: frameworks-base Canvas.java#concat, setMatrix, getMatrix
             MethodSpec {
                 name: "concat",
                 proto: "(Landroid/graphics/Matrix;)V",
                 handler: concat,
+            },
+            MethodSpec {
+                name: "setMatrix",
+                proto: "(Landroid/graphics/Matrix;)V",
+                handler: set_matrix,
+            },
+            MethodSpec {
+                name: "getMatrix",
+                proto: "(Landroid/graphics/Matrix;)V",
+                handler: get_matrix,
             },
             // cite: frameworks-base Canvas.java#clipRect
             MethodSpec {
                 name: "clipRect",
                 proto: "(FFFFLandroid/graphics/Region$Op;)Z",
                 handler: clip_rect_region_op,
+            },
+            MethodSpec {
+                name: "clipRect",
+                proto: "(FFFF)Z",
+                handler: clip_rect_float,
+            },
+            MethodSpec {
+                name: "clipRect",
+                proto: "(IIII)Z",
+                handler: clip_rect_int,
+            },
+            MethodSpec {
+                name: "clipRect",
+                proto: "(Landroid/graphics/Rect;)Z",
+                handler: clip_rect_obj,
+            },
+            MethodSpec {
+                name: "clipRect",
+                proto: "(Landroid/graphics/RectF;)Z",
+                handler: clip_rect_obj,
+            },
+            // cite: frameworks-base Canvas.java#drawColor, drawARGB, drawRGB
+            MethodSpec {
+                name: "drawColor",
+                proto: "(I)V",
+                handler: draw_color,
+            },
+            MethodSpec {
+                name: "drawARGB",
+                proto: "(IIII)V",
+                handler: draw_argb,
+            },
+            MethodSpec {
+                name: "drawRGB",
+                proto: "(III)V",
+                handler: draw_rgb,
             },
             // cite: frameworks-base Canvas.java#clipPath
             MethodSpec {
@@ -188,16 +255,26 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Ljava/lang/String;IIFFLandroid/graphics/Paint;)V",
                 handler: draw_text_range,
             },
-            // cite: frameworks-base Canvas.java#drawPath
+            // cite: frameworks-base Canvas.java#drawPath, drawPaint
             MethodSpec {
                 name: "drawPath",
                 proto: "(Landroid/graphics/Path;Landroid/graphics/Paint;)V",
                 handler: draw_path,
             },
+            MethodSpec {
+                name: "drawPaint",
+                proto: "(Landroid/graphics/Paint;)V",
+                handler: draw_paint_noop,
+            },
             // cite: frameworks-base Canvas.java#drawBitmap
             MethodSpec {
                 name: "drawBitmap",
                 proto: "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/Rect;Landroid/graphics/Paint;)V",
+                handler: draw_bitmap_rect,
+            },
+            MethodSpec {
+                name: "drawBitmap",
+                proto: "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",
                 handler: draw_bitmap_rect,
             },
             // cite: frameworks-base Canvas.java#drawBitmap
@@ -206,11 +283,27 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V",
                 handler: draw_bitmap_at,
             },
+            MethodSpec {
+                name: "drawBitmap",
+                proto: "(Landroid/graphics/Bitmap;Landroid/graphics/Matrix;Landroid/graphics/Paint;)V",
+                handler: draw_bitmap_matrix,
+            },
             // cite: frameworks-base Canvas.java#drawRenderNode
             MethodSpec {
                 name: "drawRenderNode",
                 proto: "(Landroid/graphics/RenderNode;)V",
                 handler: draw_render_node,
+            },
+            // cite: frameworks-base Canvas.java#setDrawFilter, getDrawFilter
+            MethodSpec {
+                name: "setDrawFilter",
+                proto: "(Landroid/graphics/DrawFilter;)V",
+                handler: set_draw_filter,
+            },
+            MethodSpec {
+                name: "getDrawFilter",
+                proto: "()Landroid/graphics/DrawFilter;",
+                handler: get_draw_filter,
             },
         ],
     },
@@ -252,6 +345,16 @@ fn init_with_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .map(|()| DexExecutionResult::Void))
 }
 
+fn set_bitmap(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_set_bitmap(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
 fn translate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -272,6 +375,16 @@ fn scale(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         .map(|()| DexExecutionResult::Void))
 }
 
+fn scale_pivot(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_scale_pivot(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
 fn rotate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -282,6 +395,16 @@ fn rotate(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
         .map(|()| DexExecutionResult::Void))
 }
 
+fn rotate_pivot(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_rotate_pivot(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
 fn save(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -289,6 +412,23 @@ fn save(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
         .vm()
         .canvas_save(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn save_flags(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(canvas) = call.arg(0).cloned() else {
+        return Ok(None);
+    };
+    let delegated = crate::dex_interpreter::DexInvocation {
+        kind: crate::dex_interpreter::DexInvokeKind::Virtual,
+        range: false,
+        method_index: 0,
+        argument_registers: smallvec::SmallVec::new(),
+        arguments: smallvec::smallvec![canvas],
+    };
+    Ok(call
+        .vm()
+        .canvas_save(&delegated)
         .map(DexExecutionResult::Int))
 }
 
@@ -379,6 +519,102 @@ fn concat(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(call
         .vm()
         .canvas_concat_matrix(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Canvas.java#setMatrix
+fn set_matrix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_set_matrix(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Canvas.java#getMatrix
+fn get_matrix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_get_matrix(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn clip_rect_float(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_clip_rect_float(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn clip_rect_int(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_clip_rect_int(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn clip_rect_obj(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_clip_rect_obj(invocation)
+        .map(DexExecutionResult::Int))
+}
+
+fn draw_color(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([canvas, DexValue::Int(color)]) = call.args() else {
+        return Ok(None);
+    };
+    let canvas = canvas.clone();
+    let color = *color as u32;
+    Ok(call
+        .vm()
+        .canvas_draw_color(&canvas, color)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn draw_argb(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([canvas, DexValue::Int(a), DexValue::Int(r), DexValue::Int(g), DexValue::Int(b)]) =
+        call.args()
+    else {
+        return Ok(None);
+    };
+    let canvas = canvas.clone();
+    let color = (((*a & 0xff) as u32) << 24)
+        | (((*r & 0xff) as u32) << 16)
+        | (((*g & 0xff) as u32) << 8)
+        | ((*b & 0xff) as u32);
+    Ok(call
+        .vm()
+        .canvas_draw_color(&canvas, color)
+        .map(|()| DexExecutionResult::Void))
+}
+
+fn draw_rgb(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([canvas, DexValue::Int(r), DexValue::Int(g), DexValue::Int(b)]) = call.args() else {
+        return Ok(None);
+    };
+    let canvas = canvas.clone();
+    let color = 0xff00_0000u32
+        | (((*r & 0xff) as u32) << 16)
+        | (((*g & 0xff) as u32) << 8)
+        | ((*b & 0xff) as u32);
+    Ok(call
+        .vm()
+        .canvas_draw_color(&canvas, color)
         .map(|()| DexExecutionResult::Void))
 }
 
@@ -559,6 +795,17 @@ fn draw_bitmap_at(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .map(|()| DexExecutionResult::Void))
 }
 
+// cite: frameworks-base Canvas.java#drawBitmap
+fn draw_bitmap_matrix(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    Ok(call
+        .vm()
+        .canvas_draw_bitmap_matrix(invocation)
+        .map(|()| DexExecutionResult::Void))
+}
+
 fn draw_render_node(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     let Some(invocation) = call.invocation() else {
         return Ok(None);
@@ -567,4 +814,36 @@ fn draw_render_node(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
         .vm()
         .canvas_draw_render_node(invocation)
         .map(|()| DexExecutionResult::Void))
+}
+
+fn canvas_draw_filter_field() -> crate::dex::DexFieldId {
+    crate::dex::DexFieldId {
+        class_descriptor: "Landroid/graphics/Canvas;".to_owned(),
+        type_descriptor: "Landroid/graphics/DrawFilter;".to_owned(),
+        name: "drawFilter".to_owned(),
+    }
+}
+
+fn set_draw_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver, filter]) = call.args() else {
+        return Ok(None);
+    };
+    let (receiver, filter) = (receiver.clone(), filter.clone());
+    call.write_field(&receiver, &canvas_draw_filter_field(), filter);
+    Ok(Some(DexExecutionResult::Void))
+}
+
+fn get_draw_filter(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([receiver]) = call.args() else {
+        return Ok(None);
+    };
+    Ok(Some(DexExecutionResult::Value(
+        call.read_field(receiver, &canvas_draw_filter_field())
+            .unwrap_or(DexValue::Null),
+    )))
+}
+
+// cite: frameworks-base Canvas.java#drawPaint
+fn draw_paint_noop(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
 }

@@ -32,6 +32,7 @@ pub(crate) struct AppState {
     pub(crate) action_bar_overflow_open: bool,
     pub(crate) action_bar_present: bool,
     pub(crate) action_bar_home_as_up: bool,
+    pub(crate) window_no_title: bool,
     pub(crate) options_menu: Vec<RuntimeMenuItem>,
     pub(crate) menus: HashMap<String, RuntimeMenu>,
     pub(crate) active_menu_overlays: Vec<RuntimeMenuOverlay>,
@@ -69,6 +70,7 @@ impl AppState {
             action_bar_overflow_open: false,
             action_bar_present: false,
             action_bar_home_as_up: false,
+            window_no_title: false,
             options_menu: Vec::new(),
             menus: HashMap::new(),
             active_menu_overlays: Vec::new(),
@@ -212,6 +214,7 @@ pub(crate) struct SavedActivityChrome {
     pub(crate) action_bar_nav_click: Option<DexValue>,
     pub(crate) action_bar_present: bool,
     pub(crate) action_bar_home_as_up: bool,
+    pub(crate) window_no_title: bool,
     pub(crate) options_menu: Vec<RuntimeMenuItem>,
     pub(crate) inflated_preferences: Vec<InflatedPreference>,
 }

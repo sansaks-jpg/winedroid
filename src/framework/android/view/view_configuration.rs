@@ -77,6 +77,17 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()I",
             handler: int_metric,
         },
+        // cite: frameworks-base ViewConfiguration.java#getScrollBarFadeDuration, getScrollDefaultDelay
+        MethodSpec {
+            name: "getScrollBarFadeDuration",
+            proto: "()I",
+            handler: scroll_bar_fade_duration,
+        },
+        MethodSpec {
+            name: "getScrollDefaultDelay",
+            proto: "()I",
+            handler: scroll_default_delay,
+        },
         MethodSpec {
             name: "getLongPressTimeout",
             proto: "()I",
@@ -156,4 +167,14 @@ fn scroll_friction(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionR
 
 fn scroll_factor(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
     Ok(Some(DexExecutionResult::Value(DexValue::Float(64.0))))
+}
+
+// cite: frameworks-base ViewConfiguration.java#SCROLL_BAR_FADE_DURATION
+fn scroll_bar_fade_duration(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(250)))
+}
+
+// cite: frameworks-base ViewConfiguration.java#SCROLL_BAR_DEFAULT_DELAY
+fn scroll_default_delay(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Int(300)))
 }

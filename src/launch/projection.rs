@@ -583,6 +583,7 @@ pub(super) fn activity_dialog_overlays(
             action_bar_overflow_open: false,
             action_bar_present: false,
             action_bar_home_as_up: false,
+            window_no_title: false,
             options_menu: Vec::new(),
         };
         let summary = layout_render::summarize_activity_layouts(
@@ -1233,7 +1234,8 @@ pub(super) fn build_activity_action_bar(
     apk: &CachedApk,
     snapshot: &dex_run::DexViewSnapshot,
 ) -> Result<Option<host_window::ActivityActionBar>> {
-    let is_decor = layout_render::activity_has_decor_action_bar(apk, snapshot);
+    let is_decor = !snapshot.window_no_title
+        && layout_render::activity_has_decor_action_bar(apk, snapshot);
     if !is_decor && !snapshot.action_bar_present && snapshot.options_menu.is_empty() {
         return Ok(None);
     }

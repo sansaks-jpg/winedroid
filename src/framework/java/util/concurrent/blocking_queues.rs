@@ -8,7 +8,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/PriorityBlockingQueue;",
         superclass: Some("Ljava/util/AbstractQueue;"),
-        interfaces: &["Ljava/util/Queue;"],
+        interfaces: &["Ljava/util/concurrent/BlockingQueue;", "Ljava/util/Queue;"],
         modifiers: ACC_PUBLIC,
         new_instance: None,
         enum_constants: &[],
@@ -60,7 +60,7 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
     FrameworkClassSpec {
         descriptor: "Ljava/util/concurrent/LinkedBlockingQueue;",
         superclass: Some("Ljava/util/AbstractQueue;"),
-        interfaces: &["Ljava/util/Queue;"],
+        interfaces: &["Ljava/util/concurrent/BlockingQueue;", "Ljava/util/Queue;"],
         modifiers: ACC_PUBLIC,
         new_instance: None,
         enum_constants: &[],
@@ -77,6 +77,112 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[
                 proto: "(I)V",
                 handler: queue_init,
             },
+            MethodSpec {
+                name: "add",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: queue_add,
+            },
+            MethodSpec {
+                name: "offer",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: queue_add,
+            },
+            MethodSpec {
+                name: "put",
+                proto: "(Ljava/lang/Object;)V",
+                handler: queue_put,
+            },
+            MethodSpec {
+                name: "poll",
+                proto: "()Ljava/lang/Object;",
+                handler: queue_poll,
+            },
+            MethodSpec {
+                name: "peek",
+                proto: "()Ljava/lang/Object;",
+                handler: queue_peek,
+            },
+            MethodSpec {
+                name: "size",
+                proto: "()I",
+                handler: queue_size,
+            },
+            MethodSpec {
+                name: "isEmpty",
+                proto: "()Z",
+                handler: queue_is_empty,
+            },
+            MethodSpec {
+                name: "drainTo",
+                proto: "(Ljava/util/Collection;)I",
+                handler: queue_drain_to,
+            },
+            MethodSpec {
+                name: "drainTo",
+                proto: "(Ljava/util/Collection;I)I",
+                handler: queue_drain_to,
+            },
+        ],
+    },
+    // cite: libcore ConcurrentLinkedQueue.java#ConcurrentLinkedQueue
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/ConcurrentLinkedQueue;",
+        superclass: Some("Ljava/util/AbstractQueue;"),
+        interfaces: &["Ljava/util/Queue;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
+            MethodSpec {
+                name: "<init>",
+                proto: "()V",
+                handler: queue_init,
+            },
+            MethodSpec {
+                name: "add",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: queue_add,
+            },
+            MethodSpec {
+                name: "offer",
+                proto: "(Ljava/lang/Object;)Z",
+                handler: queue_add,
+            },
+            MethodSpec {
+                name: "poll",
+                proto: "()Ljava/lang/Object;",
+                handler: queue_poll,
+            },
+            MethodSpec {
+                name: "peek",
+                proto: "()Ljava/lang/Object;",
+                handler: queue_peek,
+            },
+            MethodSpec {
+                name: "size",
+                proto: "()I",
+                handler: queue_size,
+            },
+            MethodSpec {
+                name: "isEmpty",
+                proto: "()Z",
+                handler: queue_is_empty,
+            },
+        ],
+    },
+    // cite: libcore BlockingQueue.java#BlockingQueue
+    FrameworkClassSpec {
+        descriptor: "Ljava/util/concurrent/BlockingQueue;",
+        superclass: None,
+        interfaces: &["Ljava/util/Queue;"],
+        modifiers: ACC_PUBLIC,
+        new_instance: None,
+        enum_constants: &[],
+        static_fields: &[],
+        instance_fields: &[],
+        methods: &[
             MethodSpec {
                 name: "add",
                 proto: "(Ljava/lang/Object;)Z",
@@ -202,4 +308,40 @@ fn queue_is_empty(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionRes
         .get(&key)
         .is_none_or(Vec::is_empty);
     Ok(Some(DexExecutionResult::Int(i32::from(empty))))
+}
+
+fn queue_drain_to(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(receiver) = call.arg(0) else {
+        return Ok(None);
+    };
+    let Some(target) = call.arg(1) else {
+        return Ok(None);
+    };
+    let max_elements = call
+        .arg(2)
+        .and_then(|v| match v {
+            DexValue::Int(n) => Some(*n),
+            _ => None,
+        })
+        .unwrap_or(i32::MAX);
+    if max_elements <= 0 {
+        return Ok(Some(DexExecutionResult::Int(0)));
+    }
+    let src_key = call.value_identity_key(receiver);
+    let dst_key = call.value_identity_key(target);
+    let drained: Vec<DexValue> = {
+        let mut collections = call.collections_mut();
+        let entries = collections.list_entries.entry(src_key).or_default();
+        let take = entries.len().min(max_elements as usize);
+        entries.drain(0..take).collect()
+    };
+    let count = drained.len() as i32;
+    if count > 0 {
+        call.collections_mut()
+            .list_entries
+            .entry(dst_key)
+            .or_default()
+            .extend(drained);
+    }
+    Ok(Some(DexExecutionResult::Int(count)))
 }

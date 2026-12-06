@@ -80,6 +80,45 @@ pub(crate) const CLASSES: &[FrameworkClassSpec] = &[FrameworkClassSpec {
             proto: "()Ljava/lang/String;",
             handler: to_string,
         },
+        // cite: frameworks-base Uri.java#buildUpon
+        MethodSpec {
+            name: "buildUpon",
+            proto: "()Landroid/net/Uri$Builder;",
+            handler: build_upon,
+        },
+    ],
+},
+// cite: frameworks-base Uri.java#Builder
+FrameworkClassSpec {
+    descriptor: "Landroid/net/Uri$Builder;",
+    superclass: Some("Ljava/lang/Object;"),
+    interfaces: &[],
+    modifiers: ACC_PUBLIC,
+    new_instance: None,
+    enum_constants: &[],
+    static_fields: &[],
+    instance_fields: &[],
+    methods: &[
+        MethodSpec {
+            name: "<init>",
+            proto: "()V",
+            handler: builder_noop,
+        },
+        MethodSpec {
+            name: "appendQueryParameter",
+            proto: "(Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri$Builder;",
+            handler: builder_append_query_parameter,
+        },
+        MethodSpec {
+            name: "appendPath",
+            proto: "(Ljava/lang/String;)Landroid/net/Uri$Builder;",
+            handler: builder_append_path,
+        },
+        MethodSpec {
+            name: "build",
+            proto: "()Landroid/net/Uri;",
+            handler: builder_build,
+        },
     ],
 }];
 
@@ -189,5 +228,99 @@ fn to_string(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>>
     Ok(call
         .vm()
         .uri_to_string(invocation)
+        .map(DexExecutionResult::Value))
+}
+
+fn builder_raw_field() -> crate::dex::DexFieldId {
+    crate::dex::DexFieldId {
+        class_descriptor: "Landroid/net/Uri$Builder;".to_owned(),
+        name: "mRaw".to_owned(),
+        type_descriptor: "Ljava/lang/String;".to_owned(),
+    }
+}
+
+fn builder_noop(_call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    Ok(Some(DexExecutionResult::Void))
+}
+
+// cite: frameworks-base Uri.java#buildUpon
+fn build_upon(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let raw = call
+        .vm()
+        .uri_to_string(invocation)
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let builder = call.alloc_object("Landroid/net/Uri$Builder;");
+    call.write_field(&builder, &builder_raw_field(), DexValue::String(Rc::from(raw)));
+    Ok(Some(DexExecutionResult::Value(builder)))
+}
+
+// cite: frameworks-base Uri.java#Builder.appendQueryParameter
+fn builder_append_query_parameter(
+    call: &mut FrameworkCall<'_>,
+) -> Result<Option<DexExecutionResult>> {
+    let Some([builder, key, value]) = call.args() else {
+        return Ok(None);
+    };
+    let builder = builder.clone();
+    let key_s = call.vm().string_text(key).unwrap_or_default();
+    let val_s = call.vm().string_text(value).unwrap_or_default();
+    let mut raw = call
+        .read_field(&builder, &builder_raw_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let sep = if raw.contains('?') { '&' } else { '?' };
+    raw.push(sep);
+    raw.push_str(&key_s);
+    raw.push('=');
+    raw.push_str(&val_s);
+    call.write_field(&builder, &builder_raw_field(), DexValue::String(Rc::from(raw)));
+    Ok(Some(DexExecutionResult::Value(builder)))
+}
+
+// cite: frameworks-base Uri.java#Builder.appendPath
+fn builder_append_path(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some([builder, segment]) = call.args() else {
+        return Ok(None);
+    };
+    let builder = builder.clone();
+    let seg_s = call.vm().string_text(segment).unwrap_or_default();
+    let mut raw = call
+        .read_field(&builder, &builder_raw_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    if !raw.ends_with('/') {
+        raw.push('/');
+    }
+    raw.push_str(&seg_s);
+    call.write_field(&builder, &builder_raw_field(), DexValue::String(Rc::from(raw)));
+    Ok(Some(DexExecutionResult::Value(builder)))
+}
+
+// cite: frameworks-base Uri.java#Builder.build
+fn builder_build(call: &mut FrameworkCall<'_>) -> Result<Option<DexExecutionResult>> {
+    let Some(builder) = call.arg(0) else {
+        return Ok(None);
+    };
+    let raw = call
+        .read_field(builder, &builder_raw_field())
+        .and_then(|v| call.vm().string_text(&v))
+        .unwrap_or_default();
+    let Some(invocation) = call.invocation() else {
+        return Ok(None);
+    };
+    let bridged = crate::dex_interpreter::DexInvocation {
+        kind: invocation.kind,
+        range: invocation.range,
+        method_index: invocation.method_index,
+        argument_registers: Default::default(),
+        arguments: smallvec::smallvec![DexValue::String(Rc::from(raw))],
+    };
+    Ok(call
+        .vm()
+        .parse_uri(&bridged)
         .map(DexExecutionResult::Value))
 }
